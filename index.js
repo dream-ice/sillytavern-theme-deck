@@ -318,6 +318,28 @@ function showToast(msg) {
   toastr.info(msg);
 }
 
+// TT and optional theme lazy-loading integrations keep their own native theme cache.
+function syncNativeTheme(theme) {
+  if (!theme?.name || theme.__baibaokuLazyTheme) return;
+  if (typeof PowerUser.syncThemeFromExtension === 'function') PowerUser.syncThemeFromExtension(theme);
+  else if (typeof window.baibaokuHydrateTheme === 'function') window.baibaokuHydrateTheme(theme);
+  else if (typeof window.__TAURITAVERN_ADD_THEME__ === 'function') window.__TAURITAVERN_ADD_THEME__(theme);
+}
+
+async function getCompleteTheme(name, supplied = state.themesMap[name]) {
+  if (supplied && !supplied.__baibaokuLazyTheme) return supplied;
+  const response = await fetch('/api/plugins/baibaoku/v1/themes/get', {
+    method: 'POST', headers: getRequestHeaders(), body: JSON.stringify({ name }),
+  });
+  if (!response.ok) throw new Error(`无法读取完整美化文件「${name}」`);
+  const payload = await response.json();
+  const theme = payload?.data;
+  if (!payload?.ok || !theme || theme.name !== name || theme.__baibaokuLazyTheme) throw new Error(`无法读取完整美化文件「${name}」`);
+  state.themesMap[name] = theme;
+  return theme;
+}
+
+let themeApplySequence = 0;
 // 从酒馆 #themes 与 /api/settings/get 同步真实主题列表
 async function syncThemesFromSillyTavern() {
   const select = document.getElementById('themes');
@@ -349,7 +371,7 @@ async function syncThemesFromSillyTavern() {
       const data = await res.json();
       if (Array.isArray(data?.themes)) {
         for (const t of data.themes) {
-          if (t?.name) { state.themesMap[t.name] = t; syncThemeFromExtension(t); }
+          if (t?.name) { state.themesMap[t.name] = t; if (!t.__baibaokuLazyTheme) syncThemeFromExtension(t); }
         }
       }
     }
@@ -582,8 +604,21 @@ function syncBoundScriptsForTheme(fileName) {
   }
 }
 
-function applyThemeByFile(fileName, panel, exactFile = false) {
+async function applyThemeByFile(fileName, panel, exactFile = false) {
   const targetFile = exactFile ? fileName : resolveDeviceFile(fileName);
+  const sequence = ++themeApplySequence;
+  const cached = state.themesMap[targetFile];
+  if (cached?.__baibaokuLazyTheme) {
+    try {
+      const theme = await getCompleteTheme(targetFile, cached);
+      if (sequence !== themeApplySequence) return;
+      syncNativeTheme(theme);
+    } catch (error) {
+      if (sequence === themeApplySequence) toastr.error(error.message || '无法读取完整美化文件');
+      return;
+    }
+  }
+  if (sequence !== themeApplySequence) return;
   const select = document.getElementById('themes');
   if (!select) return;
   if (!Array.from(select.options).some(option => option.value === targetFile)) {
@@ -2786,8 +2821,9 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
       const settingsResponse = await fetch('/api/settings/get', { method: 'POST', headers: getRequestHeaders(), body: JSON.stringify({}) });
       if (!settingsResponse.ok) throw new Error('无法读取原美化文件');
       const settings = await settingsResponse.json();
-      const original = settings.themes?.find(t => t.name === oldName);
-      if (!original) throw new Error('未找到原美化文件');
+      const stored = settings.themes?.find(t => t.name === oldName);
+      if (!stored) throw new Error('未找到原美化文件');
+      const original = await getCompleteTheme(oldName, stored);
       if (settings.themes.some(t => t.name.toLowerCase() === nextName.toLowerCase())) throw new Error('名称已存在');
       const theme = { ...original, name: nextName };
       const saved = await fetch('/api/themes/save', { method: 'POST', headers: getRequestHeaders(), body: JSON.stringify(theme) });
@@ -2810,6 +2846,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
       const select = document.getElementById('themes');
       const option = select && Array.from(select.options).find(o => o.value === oldName);
       if (option) { option.value = nextName; option.textContent = nextName; }
+      if (typeof PowerUser.syncThemeFromExtension !== 'function') syncNativeTheme(theme);
       if (power_user.theme === oldName) { power_user.theme = nextName; saveSettingsDebounced(); }
       saveLibrary();
       editingVersion = null;
@@ -3811,9 +3848,16 @@ function bindPanelEvents(panel) {
       renderBodyOnly(panel);
     } else if (action === 'exit-series') {
       state.activeSeriesView = null;
+      const saved = state.seriesReturnPosition;
+      const key = JSON.stringify([state.searchQuery, state.selectedAuthors, state.selectedStyles, state.onlyFavorites, null, state.sortBy]);
+      if (saved && saved.filterKey === key) {
+        state.page = saved.page;
+        state.filterKey = key;
+      }
+      state.seriesReturnPosition = null;
       renderToolbar(panel);
       renderBodyOnly(panel);
-      document.getElementById('user-settings-block')?.scrollTo({ top: 0 });
+      document.getElementById('user-settings-block')?.scrollTo({ top: saved?.scrollTop || 0 });
     } else if (action === 'enter-multiselect') {
       state.multiSelectMode = true;
       state.checkedDesignKeys.clear();
@@ -3846,10 +3890,13 @@ function bindPanelEvents(panel) {
     } else if (action === 'batch-export-zip') {
       const files = [...new Set(allCards.filter(c => state.checkedDesignKeys.has(c.designId)).flatMap(cardAllFiles))];
       if (files.length === 0) return;
-      const entries = files.map(fName => ({
-        name: fName.endsWith('.json') ? fName : (fName + '.json'),
-        content: JSON.stringify(state.themesMap[fName] || { name: fName }, null, 4),
-      }));
+      let entries;
+      try {
+        entries = await Promise.all(files.map(async fName => ({
+          name: fName.endsWith('.json') ? fName : (fName + '.json'),
+          content: JSON.stringify(await getCompleteTheme(fName), null, 4),
+        })));
+      } catch (error) { toastr.error(error.message || '无法读取完整美化文件'); return; }
       const zipBlob = buildStandardZipBlob(entries);
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
@@ -4040,6 +4087,11 @@ function bindPanelEvents(panel) {
     } else if (action === 'apply-or-open' && cardObj) {
       const series = cardEl?.getAttribute('data-series');
       if (series) {
+        state.seriesReturnPosition = {
+          page: state.page,
+          filterKey: state.filterKey,
+          scrollTop: document.getElementById('user-settings-block')?.scrollTop || 0,
+        };
         state.activeSeriesView = series;
         renderToolbar(panel);
         renderBodyOnly(panel);
@@ -4227,7 +4279,7 @@ function relocateNativeButtonsAndEnableBatchImport(themesSelect, panel) {
           });
 
           if (!response.ok) throw new Error('保存主题失败');
-          syncThemeFromExtension(themeObj);
+          syncNativeTheme(themeObj);
           state.themesMap[themeObj.name] = themeObj;
           if (!Array.from(themesSelect.options).some(o => o.value === themeObj.name)) {
             const opt = document.createElement('option');
@@ -4295,6 +4347,7 @@ jQuery(async () => {
 
   relocateNativeButtonsAndEnableBatchImport(themesSelect, panel);
   bindPanelEvents(panel);
+  panel.innerHTML = '<div class="tm2-loading" role="status">正在加载主题…</div>';
   await syncThemesFromSillyTavern();
   if (mergeSameNamedCards()) saveLibrary();
   const library = getLibrary();
@@ -4345,6 +4398,7 @@ jQuery(async () => {
   if (!applyDeviceMatchedTheme(panel) && themesSelect.value) syncBoundScriptsForTheme(themesSelect.value);
 
   const observer = new MutationObserver(async records => {
+    if (state.recognitionBatchImport) return;
     const added = records.flatMap(record => [...record.addedNodes]).filter(node => node.nodeType === 1 && node.tagName === 'OPTION').map(node => node.value).filter(Boolean);
     const fromSingleImport = Boolean(state.recognitionSingleImport && added.length);
     if (fromSingleImport) {
