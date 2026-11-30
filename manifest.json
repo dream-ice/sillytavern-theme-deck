@@ -1,0 +1,12 @@
+{
+  "display_name": "主题卡册 · Theme Deck",
+  "loading_order": 15,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "icedream",
+  "version": "3.2.0",
+  "homePage": "https://github.com/dream-ice/sillytavern-theme-deck",
+  "description": "SillyTavern 主题卡片管理、版本整理、自定义识别与脚本绑定。"
+}
