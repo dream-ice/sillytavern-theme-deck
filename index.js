@@ -340,6 +340,19 @@ async function getCompleteTheme(name, supplied = state.themesMap[name]) {
 }
 
 let themeApplySequence = 0;
+let themeChromeRefreshTimer;
+function refreshTavernShellChrome() {
+  let host;
+  try {
+    host = [window, window.parent, window.top].find(candidate => candidate?.__TAURITAVERN__?.iosPolicy?.scope === 'ios');
+  } catch { host = window.__TAURITAVERN__?.iosPolicy?.scope === 'ios' ? window : null; }
+  if (!host) return;
+  clearTimeout(themeChromeRefreshTimer);
+  themeChromeRefreshTimer = setTimeout(() => {
+    fetch('/api/ios/shell/refresh-chrome', { method: 'POST', headers: getRequestHeaders() })
+      .catch(error => console.warn('[ThemeManager] TT 状态栏同步失败', error));
+  }, 300);
+}
 // 从酒馆 #themes 与 /api/settings/get 同步真实主题列表
 async function syncThemesFromSillyTavern() {
   const select = document.getElementById('themes');
@@ -4365,6 +4378,7 @@ jQuery(async () => {
   void migrateEmbeddedPreviews(panel);
 
   themesSelect.addEventListener('change', () => {
+    refreshTavernShellChrome();
     const file = themesSelect.value;
     if (file && getLibrary().pinCurrentTheme) state.page = 1;
     if (file && state.themesMap[file]) {
