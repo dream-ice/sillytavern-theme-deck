@@ -4349,6 +4349,7 @@ jQuery(async () => {
   bindPanelEvents(panel);
   panel.innerHTML = '<div class="tm2-loading" role="status">正在加载主题…</div>';
   await syncThemesFromSillyTavern();
+  panel.querySelector('.tm2-loading')?.remove();
   if (mergeSameNamedCards()) saveLibrary();
   const library = getLibrary();
   if (typeof library.followSystem !== 'boolean') {
