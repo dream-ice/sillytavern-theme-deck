@@ -1527,7 +1527,7 @@ function openSettingsModal(panel, recognitionOnly = false) {
   backdrop.innerHTML = `
     <div class="tm2-popup-dialog tm2-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="tm2-settings-title">
       <div class="tm2-settings-header">
-        <div class="tm2-settings-title-wrap"><strong id="tm2-settings-title">${recognitionOnly ? '自定义识别整理' : 'Theme Deck 设置'}</strong>${recognitionOnly ? '<button type="button" class="tm2-info-button tm2-recognition-help" title="自定义识别整理说明" aria-label="自定义识别整理说明"><i class="fa-solid fa-circle-info"></i></button>' : ''}</div>
+        <div class="tm2-settings-title-wrap"><strong id="tm2-settings-title">${recognitionOnly ? '自定义识别整理' : '主题卡册设置'}</strong>${recognitionOnly ? '<button type="button" class="tm2-info-button tm2-recognition-help" title="自定义识别整理说明" aria-label="自定义识别整理说明"><i class="fa-solid fa-circle-info"></i></button>' : ''}</div>
         <div class="tm2-settings-header-actions">${recognitionOnly ? '<button type="button" class="menu_button tm2-recognition-run">重新整理</button>' : ''}<button type="button" class="tm2-settings-close" aria-label="关闭设置"><i class="fa-solid fa-xmark"></i></button></div>
       </div>
       ${!recognitionOnly ? `
@@ -3158,7 +3158,7 @@ function renderToolbar(panel) {
           </button>
         </div>
         ${getRecognitionConfig().enabled ? `<button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="auto-recognition" title="单击打开自定义识别设置，双击整理未归属文件" aria-label="自定义识别整理"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : ''}
-        <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="open-settings" title="Theme Deck 设置" aria-label="Theme Deck 设置"><i class="fa-solid fa-gear"></i></button>
+        <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="open-settings" title="主题卡册设置" aria-label="主题卡册设置"><i class="fa-solid fa-gear"></i></button>
         <span class="menu_button menu_button_icon tm2-icon-btn tm2-sort-control" title="排序方式">
           <i class="fa-solid fa-arrow-down-a-z" aria-hidden="true"></i>
           <select id="tm2-sort-select" aria-label="排序方式" title="最近导入：没有导入记录的旧文件按最近修改时间估算">
@@ -4266,7 +4266,7 @@ jQuery(async () => {
   drawer.className = 'inline-drawer wide100p flexFlowColumn';
   drawer.innerHTML = `
     <div class="inline-drawer-toggle inline-drawer-header userSettingsInnerExpandable" role="button" tabindex="0" aria-expanded="false" aria-controls="theme-manager-drawer-content">
-      <b><span>主题卡册 · Theme Deck</span></b>
+      <b><span>主题卡册</span></b>
       <div class="fa-solid fa-circle-chevron-down inline-drawer-icon down" aria-hidden="true"></div>
     </div>
     <div id="theme-manager-drawer-content" class="inline-drawer-content"></div>`;

@@ -1,4 +1,4 @@
-# 主题卡册 · Theme Deck
+# 主题卡册
 
 SillyTavern 的卡片式主题管理扩展，用预览卡片整理主题、版本、系列、作者与备注。
 
@@ -6,10 +6,10 @@ SillyTavern 的卡片式主题管理扩展，用预览卡片整理主题、版�
 
 ```bash
 cd SillyTavern/public/scripts/extensions/third-party
-git clone https://github.com/dream-ice/sillytavern-theme-deck.git
+git clone https://github.com/dream-ice/sillytavern-theme-deck.git "Theme Deck"
 ```
 
-重启或刷新 SillyTavern 后，在扩展管理中启用 **主题卡册 · Theme Deck**。
+重启或刷新 SillyTavern 后，在扩展管理中启用 **主题卡册**。
 
 ## 功能
 
