@@ -3444,7 +3444,7 @@ function renderBodyOnly(panel) {
            data-card-id="${escapeHtml(card.designId)}"
            data-series="${stackMeta ? escapeHtml(stackMeta.seriesName) : ''}"
            data-value="${escapeHtml(curFile)}">
-        <div class="tm2-preview" data-action="${stackMeta ? 'apply-or-open' : 'preview-activate'}" ${!stackMeta ? 'title="单击应用，双击更换预览图"' : ''} style="background: ${bgStyle};">
+        <div class="tm2-preview" data-action="${stackMeta ? 'apply-or-open' : 'preview-activate'}" ${!stackMeta ? 'title="单击应用美化"' : ''} style="background: ${bgStyle};">
           ${effectivePreview ? `
             <img src="${escapeHtml(effectivePreview)}" class="tm2-preview-img" alt="${escapeHtml(card.name)}" />
           ` : `
@@ -3459,6 +3459,9 @@ function renderBodyOnly(panel) {
           ` : (!stackMeta ? `
             <button type="button" class="tm2-fav-btn ${card.favorite ? 'tm2-fav-on' : ''}" data-action="toggle-fav" title="收藏此卡片" aria-label="收藏此卡片" aria-pressed="${card.favorite ? 'true' : 'false'}">
               <i class="${card.favorite ? 'fa-solid' : 'fa-regular'} fa-star"></i>
+            </button>
+            <button type="button" class="tm2-preview-upload" data-action="change-preview" title="更换预览图" aria-label="更换预览图">
+              <i class="fa-solid fa-camera" aria-hidden="true"></i>
             </button>
           ` : '')}
           <div class="tm2-top-right-badge">
@@ -3733,6 +3736,17 @@ function bindPanelEvents(panel) {
   let uploadActiveFile = null;
   let previewClickTimer = null;
 
+  function openPreviewImagePicker(card, activeFile) {
+    if (!card || state.multiSelectMode) return;
+    const activeVar = card.variants.find(variant => variantMatchesFile(variant, activeFile));
+    uploadActiveFile = activeVar ? variantFiles(activeVar) : (activeFile ? [activeFile] : []);
+    uploadTargetFiles = card.variants.map(variant => variantFiles(variant));
+    if (uploadActiveFile.length && uploadTargetFiles.length) {
+      imgInput.value = '';
+      imgInput.click();
+    }
+  }
+
   panel.addEventListener('dblclick', e => {
     const preview = e.target.closest('.tm2-preview[data-action="preview-activate"]');
     if (!preview || e.target.closest('button') || state.multiSelectMode) return;
@@ -3740,11 +3754,7 @@ function bindPanelEvents(panel) {
     clearTimeout(previewClickTimer);
     const cardElement = preview.closest('.tm2-card');
     const card = buildDesignCards().find(c => c.designId === cardElement?.getAttribute('data-card-id'));
-    const activeVal = cardElement?.getAttribute('data-value');
-    const activeVar = card?.variants.find(v => variantMatchesFile(v, activeVal));
-    uploadActiveFile = activeVar ? variantFiles(activeVar) : (activeVal ? [activeVal] : []);
-    uploadTargetFiles = card?.variants.map(v => variantFiles(v)) || [];
-    if (uploadActiveFile.length && uploadTargetFiles.length) { imgInput.value = ''; imgInput.click(); }
+    openPreviewImagePicker(card, cardElement?.getAttribute('data-value'));
   });
 
   imgInput.addEventListener('change', async e => {
@@ -4111,6 +4121,10 @@ function bindPanelEvents(panel) {
       e.stopPropagation();
       if (notePinned && noteAnchor === actionEl) hideNotePopover();
       else showNotePopover(actionEl, true);
+    } else if (action === 'change-preview' && cardObj) {
+      e.stopPropagation();
+      clearTimeout(previewClickTimer);
+      openPreviewImagePicker(cardObj, curFile);
     } else if (action === 'preview-activate' && cardObj) {
       clearTimeout(previewClickTimer);
       previewClickTimer = setTimeout(() => applyThemeByFile(curFile, panel), 250);
