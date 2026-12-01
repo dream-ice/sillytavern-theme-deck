@@ -341,11 +341,28 @@ async function getCompleteTheme(name, supplied = state.themesMap[name]) {
 
 let themeApplySequence = 0;
 let themeChromeRefreshTimer;
-function refreshTavernShellChrome() {
-  let host;
+const TT_SHELL_APPEARANCE_EVENT = 'tt-shell-appearance-change';
+
+function getTavernShellWindow() {
   try {
-    host = [window, window.parent, window.top].find(candidate => candidate?.__TAURITAVERN__?.iosPolicy?.scope === 'ios');
-  } catch { host = window.__TAURITAVERN__?.iosPolicy?.scope === 'ios' ? window : null; }
+    return [window, window.parent, window.top].find(candidate => candidate?.__TAURITAVERN__?.iosPolicy?.scope === 'ios') || null;
+  } catch {
+    return window.__TAURITAVERN__?.iosPolicy?.scope === 'ios' ? window : null;
+  }
+}
+
+function getTavernShellAppearance() {
+  const mode = getTavernShellWindow()?.__TAURITAVERN_SHELL_APPEARANCE__?.mode;
+  return mode === 'light' || mode === 'dark' ? mode : null;
+}
+
+function currentAppearanceIsDark() {
+  const ttMode = getTavernShellAppearance();
+  return ttMode ? ttMode === 'dark' : window.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
+}
+
+function refreshTavernShellChrome() {
+  const host = getTavernShellWindow();
   if (!host) return;
   clearTimeout(themeChromeRefreshTimer);
   themeChromeRefreshTimer = setTimeout(() => {
@@ -1990,7 +2007,7 @@ function openSettingsModal(panel, recognitionOnly = false) {
     lib[setting] = event.target.checked;
     saveSettingsDebounced();
     if (setting === 'followSystem' && lib.followSystem && typeof window.matchMedia === 'function') {
-      applySystemColorMode(panel, window.matchMedia('(prefers-color-scheme: dark)').matches);
+      applySystemColorMode(panel, currentAppearanceIsDark());
       const appliedFile = document.getElementById('themes')?.value;
       const appliedCard = buildDesignCards().find(card => card.variants.some(variant => variantMatchesFile(variant, appliedFile)));
       if (appliedCard) {
@@ -4396,7 +4413,16 @@ jQuery(async () => {
     renderBodyOnly(panel);
   });
 
-  if (typeof window.matchMedia === 'function') {
+  const ttShellWindow = getTavernShellWindow();
+  if (ttShellWindow) {
+    const onTtShellAppearanceChange = event => {
+      const mode = event.detail?.mode || getTavernShellAppearance();
+      if (mode === 'light' || mode === 'dark') applySystemColorMode(panel, mode === 'dark');
+    };
+    window.addEventListener(TT_SHELL_APPEARANCE_EVENT, onTtShellAppearanceChange);
+    const initialAppearance = getTavernShellAppearance();
+    if (initialAppearance) applySystemColorMode(panel, initialAppearance === 'dark');
+  } else if (typeof window.matchMedia === 'function') {
     const systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemColorSchemeChange = event => applySystemColorMode(panel, event.matches);
     if (systemColorScheme.addEventListener) systemColorScheme.addEventListener('change', onSystemColorSchemeChange);
