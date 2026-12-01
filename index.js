@@ -3444,7 +3444,7 @@ function renderBodyOnly(panel) {
            data-card-id="${escapeHtml(card.designId)}"
            data-series="${stackMeta ? escapeHtml(stackMeta.seriesName) : ''}"
            data-value="${escapeHtml(curFile)}">
-        <div class="tm2-preview" data-action="${stackMeta ? 'apply-or-open' : 'preview-activate'}" ${!stackMeta ? 'title="单击应用美化"' : ''} style="background: ${bgStyle};">
+        <div class="tm2-preview" data-action="${stackMeta ? 'apply-or-open' : 'preview-activate'}" ${!stackMeta ? 'title="单击应用，双击更换预览图"' : ''} style="background: ${bgStyle};">
           ${effectivePreview ? `
             <img src="${escapeHtml(effectivePreview)}" class="tm2-preview-img" alt="${escapeHtml(card.name)}" />
           ` : `
@@ -3459,9 +3459,6 @@ function renderBodyOnly(panel) {
           ` : (!stackMeta ? `
             <button type="button" class="tm2-fav-btn ${card.favorite ? 'tm2-fav-on' : ''}" data-action="toggle-fav" title="收藏此卡片" aria-label="收藏此卡片" aria-pressed="${card.favorite ? 'true' : 'false'}">
               <i class="${card.favorite ? 'fa-solid' : 'fa-regular'} fa-star"></i>
-            </button>
-            <button type="button" class="tm2-preview-upload" data-action="change-preview" title="更换预览图" aria-label="更换预览图">
-              <i class="fa-solid fa-camera" aria-hidden="true"></i>
             </button>
           ` : '')}
           <div class="tm2-top-right-badge">
@@ -3735,6 +3732,8 @@ function bindPanelEvents(panel) {
   let uploadTargetFiles = null;
   let uploadActiveFile = null;
   let previewClickTimer = null;
+  let lastPreviewTouchTap = null;
+  let suppressedPreviewClick = null;
 
   function openPreviewImagePicker(card, activeFile) {
     if (!card || state.multiSelectMode) return;
@@ -3750,11 +3749,37 @@ function bindPanelEvents(panel) {
   panel.addEventListener('dblclick', e => {
     const preview = e.target.closest('.tm2-preview[data-action="preview-activate"]');
     if (!preview || e.target.closest('button') || state.multiSelectMode) return;
+    if (suppressedPreviewClick && Date.now() < suppressedPreviewClick.until) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     clearTimeout(previewClickTimer);
     const cardElement = preview.closest('.tm2-card');
     const card = buildDesignCards().find(c => c.designId === cardElement?.getAttribute('data-card-id'));
     openPreviewImagePicker(card, cardElement?.getAttribute('data-value'));
+  });
+
+  panel.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'touch') return;
+    const preview = event.target.closest('.tm2-preview[data-action="preview-activate"]');
+    if (!preview || event.target.closest('button') || state.multiSelectMode) {
+      lastPreviewTouchTap = null;
+      return;
+    }
+    const cardElement = preview.closest('.tm2-card');
+    const cardId = cardElement?.getAttribute('data-card-id');
+    const activeFile = cardElement?.getAttribute('data-value');
+    const now = Date.now();
+    if (lastPreviewTouchTap?.cardId === cardId && now - lastPreviewTouchTap.at <= 320) {
+      clearTimeout(previewClickTimer);
+      lastPreviewTouchTap = null;
+      suppressedPreviewClick = { cardId, until: now + 360 };
+      const card = buildDesignCards().find(item => item.designId === cardId);
+      openPreviewImagePicker(card, activeFile);
+    } else {
+      lastPreviewTouchTap = { cardId, at: now };
+    }
   });
 
   imgInput.addEventListener('change', async e => {
@@ -4121,13 +4146,19 @@ function bindPanelEvents(panel) {
       e.stopPropagation();
       if (notePinned && noteAnchor === actionEl) hideNotePopover();
       else showNotePopover(actionEl, true);
-    } else if (action === 'change-preview' && cardObj) {
-      e.stopPropagation();
-      clearTimeout(previewClickTimer);
-      openPreviewImagePicker(cardObj, curFile);
     } else if (action === 'preview-activate' && cardObj) {
+      if (suppressedPreviewClick?.cardId === cardId && Date.now() < suppressedPreviewClick.until) {
+        e.stopPropagation();
+        return;
+      }
       clearTimeout(previewClickTimer);
-      previewClickTimer = setTimeout(() => applyThemeByFile(curFile, panel), 250);
+      const touchTap = lastPreviewTouchTap?.cardId === cardId && Date.now() - lastPreviewTouchTap.at < 100;
+      const delay = touchTap ? 320 : 250;
+      const tapRecord = touchTap ? lastPreviewTouchTap : null;
+      previewClickTimer = setTimeout(() => {
+        if (lastPreviewTouchTap === tapRecord) lastPreviewTouchTap = null;
+        applyThemeByFile(curFile, panel);
+      }, delay);
     } else if (action === 'apply-or-open' && cardObj) {
       const series = cardEl?.getAttribute('data-series');
       if (series) {
