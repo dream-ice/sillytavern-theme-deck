@@ -1105,13 +1105,34 @@ async function savePreviewBlob(blob) {
   });
   if (!response.ok) throw new Error('预览图上传失败');
   const { path } = await response.json();
-  if (typeof path !== 'string' || !path.startsWith('/user/images/ThemeManager-Previews/')) throw new Error('预览图保存路径无效');
-  const verification = await fetch(path, { cache: 'no-store' });
-  if (!verification.ok) throw new Error('无法验证保存的预览图');
-  const saved = new Uint8Array(await verification.arrayBuffer());
-  const original = new Uint8Array(await blob.arrayBuffer());
-  if (saved.length !== original.length || !original.every((byte, index) => byte === saved[index])) throw new Error('保存的预览图校验失败');
-  return path;
+  const normalizedPath = typeof path === 'string'
+    ? (path.startsWith('/') ? path : `/${path}`)
+    : '';
+  if (!normalizedPath.startsWith('/user/images/ThemeManager-Previews/')) throw new Error('预览图保存路径无效');
+  try {
+    const verification = await fetch(normalizedPath, { cache: 'no-store' });
+    if (!verification.ok) throw new Error('无法验证保存的预览图');
+    const saved = new Uint8Array(await verification.arrayBuffer());
+    const original = new Uint8Array(await blob.arrayBuffer());
+    if (saved.length !== original.length || !original.every((byte, index) => byte === saved[index])) throw new Error('保存的预览图校验失败');
+  } catch (fetchErr) {
+    // TavernShell (Tauri) 的 /user/images/ 走原生资源协议，部分环境下 fetch 回读会失败，改用 <img> 加载校验
+    await new Promise((resolve, reject) => {
+      const img = new Image();
+      const timer = setTimeout(() => reject(fetchErr), 4000);
+      img.onload = () => {
+        clearTimeout(timer);
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) resolve();
+        else reject(fetchErr);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        reject(fetchErr);
+      };
+      img.src = `${normalizedPath}?v=${Date.now()}`;
+    });
+  }
+  return normalizedPath;
 }
 
 async function readPreviewImage(file) {
