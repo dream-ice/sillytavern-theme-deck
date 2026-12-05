@@ -8,6 +8,7 @@ export const RECOGNITION_DEFAULTS = [
   { role: 'note', enabled: false, wrapper: '()' },
 ];
 export const DEFAULT_MODE_MAPPINGS = [
+  {role:'mode',word:'日夜自动',enabled:true,builtinMode:true,aliases:['日夜自动','自动日夜','日夜自适应','自适应日夜','自动适配日夜','日夜自动适配','日夜自适配','日夜自动切换','日夜自适应切换','自动切换日夜','日夜切换','日夜随系统','随系统日夜','日夜','日/夜','日-夜','auto','automatic']},
   {role:'mode',word:'日间',enabled:true,builtinMode:true,aliases:['日间','白天','亮色','浅色','白昼','light','day','日','昼','亮','浅']},
   {role:'mode',word:'夜间',enabled:true,builtinMode:true,aliases:['夜间','夜晚','暗色','深色','黑夜','night','dark','夜','晚','暗','深']},
 ];
@@ -117,12 +118,13 @@ export function parseRecognition(filename, blocks, colorMap, autoColor = true, c
     const mode = (groups.mode || '').toLowerCase().replace(/(模式|主题|版)$/u, '').trim();
     const day = ['日', '日间', '白天', '昼', '亮', '亮色', '浅', '浅色', '白昼', 'day', 'light'];
     const night = ['夜', '夜间', '夜晚', '晚', '暗', '暗色', '深', '深色', '黑夜', 'night', 'dark'];
-    if (mode && !day.includes(mode) && !night.includes(mode)) continue;
+    const auto = ['日夜自动', '自动日夜', '日夜自适应', '自适应日夜', '自动适配日夜', '日夜自动适配', '日夜自适配', '日夜自动切换', '日夜自适应切换', '自动切换日夜', '日夜切换', '日夜随系统', '随系统日夜', '日夜', '日/夜', '日-夜', 'auto', 'automatic'];
+    if (mode && !day.includes(mode) && !night.includes(mode) && !auto.includes(mode)) continue;
     const variant = groups.variant || '';
     const colorKey = variant.toLowerCase().replace(/(?:配色|色|版|系|款|主题)$/u, '').trim();
     const hex = autoColor && Object.hasOwn(colorMap, colorKey) ? colorMap[colorKey] : '';
     const styles = [...new Set((groups.style || '').split(/[,，、;；]+/u).map(tag => tag.trim()).filter(Boolean))];
-    results.push({ name: groups.name, author: groups.author || '', series: groups.series || '', label: hex ? '' : variant, color: hex ? colorKey : '', colorHex: hex, mode: day.includes(mode) ? 'day' : night.includes(mode) ? 'night' : '', styles, note: groups.note || '' });
+    results.push({ name: groups.name, author: groups.author || '', series: groups.series || '', label: hex ? '' : variant, color: hex ? colorKey : '', colorHex: hex, mode: auto.includes(mode) ? 'auto' : day.includes(mode) ? 'day' : night.includes(mode) ? 'night' : '', styles, note: groups.note || '' });
   }
   const unique = [...new Map(results.map(x => [JSON.stringify(x), x])).values()];
   return unique.length === 1 ? unique[0] : { error: unique.length ? '存在多种解析结果，请调整规则' : '文件名不符合规则' };
@@ -174,12 +176,12 @@ export function normalizeRecognitionRules(config, migrateWords = true) {
     if (!config.wordFieldEnabled || typeof config.wordFieldEnabled !== 'object' || Array.isArray(config.wordFieldEnabled)) config.wordFieldEnabled = {};
     if (config.wordMappingEnabled === false) for (const mapping of config.wordMappings) config.wordFieldEnabled[mapping.role] = false;
     delete config.wordMappingEnabled;
-    if (config.fixedDayNightVersion !== 1) {
+    if (config.fixedDayNightVersion !== 2) {
       config.previousEditableModeMappings = config.wordMappings.filter(m => m.role === 'mode').map(m => JSON.parse(JSON.stringify(m)));
       const previous = config.previousEditableModeMappings;
       if (previous.length && previous.every(m => m.enabled === false)) config.wordFieldEnabled.mode = false;
       config.wordMappings = [...config.wordMappings.filter(m => m.role !== 'mode'), ...DEFAULT_MODE_MAPPINGS.map(m => ({...m,aliases:[...m.aliases]}))];
-      config.fixedDayNightVersion = 1;
+      config.fixedDayNightVersion = 2;
     }
     if (config.fixedDeviceMappingVersion !== 1) {
       config.wordMappings = [...config.wordMappings.filter(m => m.role !== 'device'), ...DEFAULT_DEVICE_MAPPINGS.map(m => ({...m,aliases:[...m.aliases]}))];
@@ -214,6 +216,10 @@ function parseRecognitionRuleSet(filename, config, colorMap) {
           if (boundary) {
             const actualWord = input.slice(at,end);
             const overlap = claimed.find(c => at < c.end && end > c.at);
+            if (overlap && isBuiltin && overlap.role === mapping.role && overlap.at <= at && overlap.end >= end) {
+              at = haystack.indexOf(needle,end);
+              continue;
+            }
             if (overlap && (overlap.role !== mapping.role || overlap.word !== actualWord)) return { error:'词语捕获存在重叠或字段冲突',matchedRules:[overlap.rule,rule.name] };
             if (!overlap) claimed.push({at,end,role:mapping.role,word:actualWord,rule:rule.name});
             (captured[mapping.role] ||= new Set()).add(mapping.builtinDevice ? mapping.deviceValue : mapping.builtinMode ? mapping.word : word);

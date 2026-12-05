@@ -505,7 +505,8 @@ select#themes,
 }
 
 #theme-manager-panel .tm2-color-list { display: contents; }
-#theme-manager-panel .tm2-control-row .tm2-mode-group { margin-left: auto; }
+#theme-manager-panel .tm2-control-row .tm2-mode-group,
+#theme-manager-panel .tm2-control-row .tm2-mode-auto-indicator { margin-left: auto; }
 
 #theme-manager-panel .tm2-color-dot-hit {
   min-width: 24px;
@@ -564,6 +565,24 @@ select#themes,
   color: var(--SmartThemeBodyColor);
   font-weight: 600;
 }
+
+#theme-manager-panel .tm2-mode-auto-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 20%, var(--SmartThemeBlurTintColor));
+  color: var(--SmartThemeBodyColor);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+#theme-manager-panel .tm2-mode-auto-indicator i { font-size: 10px !important; }
 
 #theme-manager-panel .tm2-mode-group {
   display: inline-flex;

@@ -53,6 +53,7 @@ const RECOGNITION_COLOR_MAP = {
 
 const DAY_WORDS = new Set(['日间', '白天', '日', '亮色', '浅色', 'day', 'light']);
 const NIGHT_WORDS = new Set(['夜间', '夜晚', '夜', '暗色', '深色', 'night', 'dark']);
+const AUTO_MODE_WORDS = new Set(['日夜自动', '自动日夜', '日夜自适应', '自适应日夜', '自动适配日夜', '日夜自动适配', '日夜自适配', '日夜自动切换', '日夜自适应切换', '自动切换日夜', '日夜切换', '日夜随系统', '随系统日夜', '日夜', '日/夜', '日-夜', 'auto', 'automatic']);
 
 function escapeHtml(str = '') {
   return String(str)
@@ -102,6 +103,7 @@ function parseFilenameFallback(rawName) {
     const t = String(rawToken || '').trim();
     if (!t) return true;
     const cleanMode = t.replace(/(版|模式|主题)$/u, '').toLowerCase();
+    if (!detectedMode && AUTO_MODE_WORDS.has(cleanMode)) { detectedMode = 'auto'; return true; }
     if (!detectedMode && DAY_WORDS.has(cleanMode)) { detectedMode = 'day'; return true; }
     if (!detectedMode && NIGHT_WORDS.has(cleanMode)) { detectedMode = 'night'; return true; }
     const cleanColor = t.replace(/(色|版|配色)$/u, '').toLowerCase();
@@ -112,6 +114,7 @@ function parseFilenameFallback(rawName) {
   let working = String(rawName || '').replace(/\.json$/i, '').trim();
 
   // 1. 剥离前后的 [] 【】 () （） 「」 『』 <> 《》 括号内容并提取其中的日夜/颜色/标签信息
+  working = working.replace(/日\s*[\/_-]\s*夜/gu, '日夜自动');
   const bracketRegex = /\[([^\]]*)\]|【([^】]*)】|\(([^)]*)\)|（([^）]*)）|「([^」]*)」|『([^』]*)』|<([^>]*)>|《([^》]*)》/g;
   working = working.replace(bracketRegex, (...args) => {
     const content = args.slice(1, 9).find(x => typeof x === 'string' && x.length > 0) || '';
@@ -132,7 +135,7 @@ function parseFilenameFallback(rawName) {
   for (const token of tokens) {
     if (inspectToken(token)) continue;
     let stem = token;
-    const modeSuffix = stem.match(/^(.{2,}?)(日间版?|夜间版?|白天版?|夜晚版?|亮色版?|暗色版?|深色版?|浅色版?)$/u);
+    const modeSuffix = stem.match(/^(.{2,}?)(日夜自动(?:版|模式)?|自动日夜(?:版|模式)?|日夜(?:版|模式)?|日夜自适应(?:版|模式)?|自适应日夜(?:版|模式)?|自动适配日夜(?:版|模式)?|日夜自动适配(?:版|模式)?|日夜自适配(?:版|模式)?|日夜自动切换(?:版|模式)?|日夜自适应切换(?:版|模式)?|自动切换日夜(?:版|模式)?|日夜切换(?:版|模式)?|日间版?|夜间版?|白天版?|夜晚版?|亮色版?|暗色版?|深色版?|浅色版?)$/u);
     if (modeSuffix) {
       stem = modeSuffix[1].trim();
       inspectToken(modeSuffix[2]);
@@ -748,6 +751,14 @@ function validateDevicePairs(variants) {
 }
 
 function validateModePairs(variants) {
+  const byGroup = new Map();
+  for (const variant of variants) {
+    const key = variantGroupKey(variant);
+    if (!byGroup.has(key)) byGroup.set(key, { auto: 0, day: 0, night: 0 });
+    const bucket = byGroup.get(key);
+    if (variant.mode === 'auto' || variant.mode === 'day' || variant.mode === 'night') bucket[variant.mode]++;
+  }
+  if ([...byGroup.values()].some(group => group.auto > 1 || (group.auto > 0 && (group.day > 0 || group.night > 0)))) return false;
   const timed = variants.filter(v => v.mode === 'day' || v.mode === 'night');
   const days = timed.filter(v => v.mode === 'day');
   const nights = timed.filter(v => v.mode === 'night');
@@ -1298,7 +1309,7 @@ async function previewAndReorganize(panel, backdrop) {
         series, favorite: items.some(item => cardsForFile(item.file, originalCards)?.favorite), note: mergeRecognizedNotes(notes.join('\n'), items.map(item => item.note)), styles: styles.length ? styles : previousStyles, ...(boundScripts.length ? { boundScripts } : {}) };
       return { name, items, design };
     });
-    const preview = plans.map(({ name, items, design }) => `<div class="tm2-reorganize-group"><strong>${escapeHtml(name)}</strong>${items.map(item => `<div>${escapeHtml(item.file)} → ${escapeHtml(name)}<br><small>作者：${escapeHtml(design.author)} · 版本：${escapeHtml(item.color || item.label || themeAccentColor(state.themesMap[item.file]))}${item.device ? ` · 双端：${item.device === 'desktop' ? 'PC 端' : '移动端'}` : ''} · 日夜：${item.mode === 'day' ? '日间' : item.mode === 'night' ? '夜间' : '不限'} · 风格：${escapeHtml(design.styles.join('、') || '无')} · 系列：${escapeHtml(design.series || '无')} · 备注：${escapeHtml(design.note || '无')}</small></div>`).join('')}</div>`).join('');
+    const preview = plans.map(({ name, items, design }) => `<div class="tm2-reorganize-group"><strong>${escapeHtml(name)}</strong>${items.map(item => `<div>${escapeHtml(item.file)} → ${escapeHtml(name)}<br><small>作者：${escapeHtml(design.author)} · 版本：${escapeHtml(item.color || item.label || themeAccentColor(state.themesMap[item.file]))}${item.device ? ` · 双端：${item.device === 'desktop' ? 'PC 端' : '移动端'}` : ''} · 日夜：${item.mode === 'day' ? '日间' : item.mode === 'night' ? '夜间' : item.mode === 'auto' ? '自动适配' : '不限'} · 风格：${escapeHtml(design.styles.join('、') || '无')} · 系列：${escapeHtml(design.series || '无')} · 备注：${escapeHtml(design.note || '无')}</small></div>`).join('')}</div>`).join('');
     const skippedHtml = skipped.length ? `<details><summary>跳过 ${skipped.length} 个文件</summary>${skipped.map(item => `<div>${escapeHtml(item.file)}：${escapeHtml(item.reason)}</div>`).join('')}</details>` : '';
     const result = await Popup.show.confirm('重新整理预览', `将按新规则重新整理 ${count} 个文件到 ${groups.size} 张卡片。款名、作者、风格、颜色/版本、日夜、双端及备注可能改变；未识别或冲突的文件会保留原状。<div class="tm2-reorganize-preview">${preview}${skippedHtml}</div>`, { okButton: '确认重新整理', cancelButton: '取消' });
     if (result !== POPUP_RESULT.AFFIRMATIVE) return;
@@ -1334,7 +1345,7 @@ function editingRecognitionConfig(backdrop) {
 
 function recognitionResultHtml(result) {
   if (result.error) return `<div class="tm2-rule-error">${escapeHtml(result.error)}</div>${result.conflicts ? result.conflicts.map(m => `<div class="tm2-rule-conflict"><span>${escapeHtml(m.rule)}</span>${recognitionResultHtml(m.result)}</div>`).join('') : ''}`;
-  const fields = [['美化名', result.name], ['作者', result.author], ['系列', result.series], ['版本', result.color || result.label], ['双端', result.device === 'desktop' ? 'PC 端' : result.device === 'mobile' ? '移动端' : ''], ['日夜', result.mode === 'day' ? '日间' : result.mode === 'night' ? '夜间' : ''], ['风格', result.styles?.join('、')], ['备注', result.note]];
+  const fields = [['美化名', result.name], ['作者', result.author], ['系列', result.series], ['版本', result.color || result.label], ['双端', result.device === 'desktop' ? 'PC 端' : result.device === 'mobile' ? '移动端' : ''], ['日夜', result.mode === 'day' ? '日间' : result.mode === 'night' ? '夜间' : result.mode === 'auto' ? '自动适配' : ''], ['风格', result.styles?.join('、')], ['备注', result.note]];
   return `${result.matchedRules?.length ? `<div class="tm2-rule-matched">${escapeHtml(result.matchedRules.join(' · '))}</div>` : ''}<div class="tm2-rule-results">${fields.filter(([, value]) => value).map(([label, value]) => `<div><span>${label}</span><span>${escapeHtml(value)}</span></div>`).join('')}</div>`;
 }
 
@@ -1349,7 +1360,7 @@ function addRecognitionWords(config, role, text) {
 function recognitionWordsHtml(config, drafts = {}, entryRole = null) {
   const roles = [...new Set(config.wordMappings.map(m => m.role))];
   const options = selected => Object.entries(RECOGNITION_LABELS).filter(([role]) => !['name', 'mode', 'device'].includes(role) && (role === selected || !roles.includes(role))).map(([role,label]) => `<option value="${role}" ${role === selected ? 'selected' : ''}>${label}</option>`).join('');
-  return `<div class="tm2-rule-section-heading"><span>通用词语映射</span><button type="button" class="tm2-info-button tm2-word-help" title="词语映射说明" aria-label="词语映射说明"><i class="fa-solid fa-circle-info"></i></button><button type="button" class="tm2-rule-tool" data-rule-action="add-word" title="添加字段" aria-label="添加映射字段" ${roles.length >= Object.keys(RECOGNITION_LABELS).length - 1 ? 'disabled' : ''}><i class="fa-solid fa-plus"></i></button></div><div class="tm2-word-list">${roles.map(role => role === 'mode' ? `<div class="tm2-word-row tm2-word-builtin ${config.wordFieldEnabled?.mode === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用内置日夜识别"><input type="checkbox" role="switch" data-word-row-enabled="mode" ${config.wordFieldEnabled?.mode !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><span class="tm2-word-builtin-label">日/夜 <i class="fa-solid fa-lock" title="内置规则" aria-label="内置规则"></i></span><span class="tm2-word-builtin-values">日间 / 夜间</span><button type="button" class="tm2-info-button tm2-mode-help" title="内置日夜识别说明" aria-label="内置日夜识别说明"><i class="fa-solid fa-circle-info"></i></button></div>` : role === 'device' ? `<div class="tm2-word-row tm2-word-builtin ${config.wordFieldEnabled?.device === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用内置双端识别"><input type="checkbox" role="switch" data-word-row-enabled="device" ${config.wordFieldEnabled?.device !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><span class="tm2-word-builtin-label">PC/移动 <i class="fa-solid fa-lock" title="内置规则" aria-label="内置规则"></i></span><span class="tm2-word-builtin-values">PC 端 / 移动端</span><button type="button" class="tm2-info-button tm2-device-word-help" title="内置双端识别说明" aria-label="内置双端识别说明"><i class="fa-solid fa-circle-info"></i></button></div>` : `<div class="tm2-word-row ${config.wordFieldEnabled?.[role] === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用${RECOGNITION_LABELS[role]}映射"><input type="checkbox" role="switch" data-word-row-enabled="${role}" ${config.wordFieldEnabled?.[role] !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><select class="text_pole" data-word-field="${role}" aria-label="映射字段">${options(role)}</select><div class="tm2-word-tags">${config.wordMappings.map((m,i) => m.role === role && m.word.trim() ? `<span class="tm2-word-tag ${m.enabled === false ? 'tm2-word-tag-off' : ''}"><button type="button" data-word-toggle="${i}" title="${m.enabled === false ? '启用' : '停用'}词语" aria-pressed="${m.enabled !== false}">${escapeHtml(m.word)}</button><button type="button" data-word-remove="${i}" title="删除词语" aria-label="删除${escapeHtml(m.word)}"><i class="fa-solid fa-xmark"></i></button></span>` : '').join('')}<button type="button" class="tm2-word-entry-add" data-word-entry-open="${role}" title="添加词语" aria-label="添加${RECOGNITION_LABELS[role]}词语" ${entryRole === role ? 'hidden' : ''}><i class="fa-solid fa-plus"></i></button><input type="text" class="tm2-word-entry" ${entryRole === role ? '' : 'hidden'} data-word-entry="${role}" value="${escapeHtml(drafts[role] || '')}" placeholder="输入词语" aria-label="添加${RECOGNITION_LABELS[role]}词语" /></div><button type="button" class="tm2-rule-tool" data-word-field-remove="${role}" title="删除字段" aria-label="删除${RECOGNITION_LABELS[role]}映射字段"><i class="fa-solid fa-xmark"></i></button></div>`).join('')}</div>`;
+  return `<div class="tm2-rule-section-heading"><span>通用词语映射</span><button type="button" class="tm2-info-button tm2-word-help" title="词语映射说明" aria-label="词语映射说明"><i class="fa-solid fa-circle-info"></i></button><button type="button" class="tm2-rule-tool" data-rule-action="add-word" title="添加字段" aria-label="添加映射字段" ${roles.length >= Object.keys(RECOGNITION_LABELS).length - 1 ? 'disabled' : ''}><i class="fa-solid fa-plus"></i></button></div><div class="tm2-word-list">${roles.map(role => role === 'mode' ? `<div class="tm2-word-row tm2-word-builtin ${config.wordFieldEnabled?.mode === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用内置日夜识别"><input type="checkbox" role="switch" data-word-row-enabled="mode" ${config.wordFieldEnabled?.mode !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><span class="tm2-word-builtin-label">日/夜 <i class="fa-solid fa-lock" title="内置规则" aria-label="内置规则"></i></span><span class="tm2-word-builtin-values">日间 / 夜间 / 自动</span><button type="button" class="tm2-info-button tm2-mode-help" title="内置日夜识别说明" aria-label="内置日夜识别说明"><i class="fa-solid fa-circle-info"></i></button></div>` : role === 'device' ? `<div class="tm2-word-row tm2-word-builtin ${config.wordFieldEnabled?.device === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用内置双端识别"><input type="checkbox" role="switch" data-word-row-enabled="device" ${config.wordFieldEnabled?.device !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><span class="tm2-word-builtin-label">PC/移动 <i class="fa-solid fa-lock" title="内置规则" aria-label="内置规则"></i></span><span class="tm2-word-builtin-values">PC 端 / 移动端</span><button type="button" class="tm2-info-button tm2-device-word-help" title="内置双端识别说明" aria-label="内置双端识别说明"><i class="fa-solid fa-circle-info"></i></button></div>` : `<div class="tm2-word-row ${config.wordFieldEnabled?.[role] === false ? 'tm2-word-row-off' : ''}"><label class="tm2-setting-switch tm2-word-row-switch" aria-label="启用${RECOGNITION_LABELS[role]}映射"><input type="checkbox" role="switch" data-word-row-enabled="${role}" ${config.wordFieldEnabled?.[role] !== false ? 'checked' : ''}><span class="tm2-setting-track"></span></label><select class="text_pole" data-word-field="${role}" aria-label="映射字段">${options(role)}</select><div class="tm2-word-tags">${config.wordMappings.map((m,i) => m.role === role && m.word.trim() ? `<span class="tm2-word-tag ${m.enabled === false ? 'tm2-word-tag-off' : ''}"><button type="button" data-word-toggle="${i}" title="${m.enabled === false ? '启用' : '停用'}词语" aria-pressed="${m.enabled !== false}">${escapeHtml(m.word)}</button><button type="button" data-word-remove="${i}" title="删除词语" aria-label="删除${escapeHtml(m.word)}"><i class="fa-solid fa-xmark"></i></button></span>` : '').join('')}<button type="button" class="tm2-word-entry-add" data-word-entry-open="${role}" title="添加词语" aria-label="添加${RECOGNITION_LABELS[role]}词语" ${entryRole === role ? 'hidden' : ''}><i class="fa-solid fa-plus"></i></button><input type="text" class="tm2-word-entry" ${entryRole === role ? '' : 'hidden'} data-word-entry="${role}" value="${escapeHtml(drafts[role] || '')}" placeholder="输入词语" aria-label="添加${RECOGNITION_LABELS[role]}词语" /></div><button type="button" class="tm2-rule-tool" data-word-field-remove="${role}" title="删除字段" aria-label="删除${RECOGNITION_LABELS[role]}映射字段"><i class="fa-solid fa-xmark"></i></button></div>`).join('')}</div>`;
 }
 
 function renderRecognitionLibrary(backdrop, panel) {
@@ -1889,7 +1900,7 @@ function openSettingsModal(panel, recognitionOnly = false) {
     else if (event.target.closest('.tm2-regex-open')) { backdrop._regexView = true; renderRecognitionSettings(backdrop, panel); }
     else if (event.target.closest('.tm2-regex-back')) { backdrop._regexView = false; backdrop._regexEditing = false; if (editingRecognitionConfig(backdrop).kind === 'regex') backdrop._ruleId = null; renderRecognitionSettings(backdrop, panel); }
     else if (event.target.closest('.tm2-mode-help')) {
-      Popup.show.text('日夜识别', '这是一条固定的内置映射，只能开关。自动将文件名任意位置的独立日夜词段归为日间或夜间，不需要配置排序或分隔符。日间：日、日间、白天、昼、亮、亮色、浅、浅色、白昼、day、light；夜间：夜、夜间、夜晚、晚、暗、暗色、深、深色、黑夜、night、dark。英文不区分大小写，按独立词段匹配，避免将日落、深海等款名误识别。未捕获到则日夜不限，同时出现日间和夜间词语会提示冲突。');
+      Popup.show.text('日夜识别', '这是一条固定的内置映射，只能开关。自动将文件名任意位置的独立日夜词段归为日间、夜间或自动适配，不需要配置排序或分隔符。日间：日、日间、白天、昼、亮、亮色、浅、浅色、白昼、day、light；夜间：夜、夜间、夜晚、晚、暗、暗色、深、深色、黑夜、night、dark；自动适配：日夜自动、日/夜、日夜自适应、自动日夜、日夜切换、日夜随系统、auto。自动适配表示 CSS 自己响应系统明暗，不会在日间/夜间文件间切换。英文不区分大小写，按独立词段匹配，避免误识别款名。未捕获到则日夜不限，同时出现冲突词语会提示冲突。');
     }
     else if (event.target.closest('.tm2-device-word-help')) {
       Popup.show.text('双端识别', '这是一条固定的内置映射，只能开关。自动识别文件名任意位置的独立双端词段（PC端、电脑端、桌面端、PC、电脑、桌面、desktop；移动端、手机端、PE端、移动、手机、PE、mobile、phone）。同款同版本同时识别到 PC 与移动端时，会自动配对为同一个双端自适应版本。');
@@ -1898,7 +1909,7 @@ function openSettingsModal(panel, recognitionOnly = false) {
       Popup.show.text('双端版本自动切换', '当一个版本绑定了 PC 端与移动端两个文件时，卡片上仍只显示为一个版本，插件会根据当前环境无感切换对应文件。<br><br>按窗口宽度：与酒馆自带的 1000px 移动端断点保持一致，窗口缩放或换设备打开都会自动切换。<br>按设备类型：按触屏/移动设备类型判定，电脑窄窗口仍保留 PC 版。<br>关闭：停用自动切换。');
     }
     else if (event.target.closest('.tm2-word-help')) {
-      Popup.show.text('词语映射', '每行选择一个字段，点击右侧的小加号输入词语，按回车或离开输入框生成标签；多个词可用逗号分隔。加号添加尚未使用的字段。点击标签可停用或启用词语，叉号删除。每行开关只控制该字段的词语映射，关闭会保留词语和单个标签的停用状态。日/夜为内置规则，只能开关，支持的词语可点击该行的信息按钮查看。通用映射作用于所有命名规则，按原文精确查找任意位置的词语；捕获词若位于美化名中，会移入对应字段并清理残留分隔符。风格和备注可收集多个词，作者、系列、颜色/款式和日夜等字段若得到不同信息，会提示冲突并跳过。');
+      Popup.show.text('词语映射', '每行选择一个字段，点击右侧的小加号输入词语，按回车或离开输入框生成标签；多个词可用逗号分隔。加号添加尚未使用的字段。点击标签可停用或启用词语，叉号删除。每行开关只控制该字段的词语映射，关闭会保留词语和单个标签的停用状态。日/夜为内置规则，只能开关，支持的词语可点击该行的信息按钮查看；“自动”表示 CSS 自己适配系统明暗。通用映射作用于所有命名规则，按原文精确查找任意位置的词语；捕获词若位于美化名中，会移入对应字段并清理残留分隔符。风格和备注可收集多个词，作者、系列、颜色/款式和日夜等字段若得到不同信息，会提示冲突并跳过。');
     }
     else if (event.target.closest('.tm2-regex-help')) {
       Popup.show.text('正则表达式', '使用命名分组 name（美化名）、series（系列）、author（作者）、variant（颜色或款式）、mode（日夜）、style（风格标签）和 note（备注）。name 为必填。初始表达式来自分隔与排序。确认手动正则会取代这条命名规则的排序配置，通用词语映射仍在解析后应用。恢复按钮可回到排序配置。');
@@ -2363,6 +2374,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
             ${[
               { val: 'day', icon: 'fa-sun', tip: '日间版本' },
               { val: 'night', icon: 'fa-moon', tip: '夜间版本' },
+              { val: 'auto', icon: 'fa-circle-half-stroke', tip: 'CSS 自动适配日夜' },
               { val: '', icon: '', text: '不限', tip: '不区分日夜' },
             ].map(item => `
               <button type="button" data-org-act="set-v-mode" data-file="${file}" data-mode="${item.val}"
@@ -3428,7 +3440,7 @@ function renderBodyOnly(panel) {
     }
     const curColor = activeVar?.color || '默认';
     const curGroup = activeVar ? variantGroupKey(activeVar) : '';
-    const hasAnyDayNight = card.variants.some(v => v.mode === 'day' || v.mode === 'night');
+    const hasAnyDayNight = card.variants.some(v => v.mode === 'day' || v.mode === 'night' || v.mode === 'auto');
     const hasDay = activeVar && Boolean(findModeTarget(card.variants, activeVar, 'day'));
     const hasNight = activeVar && Boolean(findModeTarget(card.variants, activeVar, 'night'));
     const effectivePreview = activeVar?.previewUrl;
@@ -3524,7 +3536,9 @@ function renderBodyOnly(panel) {
                   </button>
                 `).join('')}
               </div>
-              ${activeVar?.mode === 'day' || activeVar?.mode === 'night' ? `
+              ${activeVar?.mode === 'auto' ? `
+                <span class="tm2-mode-auto-indicator" title="此文件的 CSS 会自动适配系统日夜" aria-label="CSS 自动适配日夜"><i class="fa-solid fa-circle-half-stroke" aria-hidden="true"></i><span>自动</span></span>
+              ` : activeVar?.mode === 'day' || activeVar?.mode === 'night' ? `
                 <div class="tm2-mode-group ${lib.followSystem ? 'tm2-mode-following' : ''}" ${lib.followSystem ? 'title="日夜跟随系统已开启"' : ''}>
                   <button type="button"
                           class="tm2-mode-btn ${activeVar?.mode === 'day' ? 'tm2-mode-active' : ''} ${!hasDay ? 'tm2-mode-unavailable' : ''}"
@@ -4501,5 +4515,170 @@ jQuery(async () => {
     if (!state.recognitionBatchImport && mergeSameNamedCards()) saveLibrary();
     renderBodyOnly(panel);
   });
+  // ============================================================================
+  // TavernShell 美化库上传与元数据同步接口
+  // ============================================================================
+  async function importThemeFromTavernShell(themeName, classification = {}) {
+    const cleanName = String(themeName || classification?.themeName || '').trim();
+    if (!cleanName) throw new Error('缺少主题名称');
+
+    const lib = getLibrary();
+    if (!state.themesMap[cleanName]) {
+      await syncThemesFromSillyTavern();
+    }
+    if (!state.themesMap[cleanName]) {
+      state.themesMap[cleanName] = {
+        name: cleanName,
+        main_text_color: '#f2ebe3',
+        quote_text_color: '#5278a6',
+        blur_tint_color: '#1c1618',
+        custom_css: '',
+      };
+    }
+    if (!Array.from(themesSelect.options).some(opt => opt.value === cleanName)) {
+      const opt = document.createElement('option');
+      opt.value = cleanName;
+      opt.textContent = cleanName;
+      themesSelect.appendChild(opt);
+    }
+
+    // 1. 若传入了预览图（base64 PNG 或 data URL），压缩并存入 ThemeManager-Previews 目录
+    let savedPreviewUrl;
+    const rawPreview = typeof classification?.previewBase64 === 'string' ? classification.previewBase64.trim() : '';
+    if (rawPreview) {
+      const base64Body = rawPreview.startsWith('data:') ? rawPreview.slice(rawPreview.indexOf(',') + 1) : rawPreview;
+      const binary = atob(base64Body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'image/png' });
+      savedPreviewUrl = await readPreviewImage(blob);
+    }
+
+    // 仅更新预览图时，不改动已有分类/卡片归属
+    if (classification?.previewOnly) {
+      lib.themes[cleanName] = {
+        ...(lib.themes[cleanName] || {}),
+        ...(savedPreviewUrl ? { previewUrl: savedPreviewUrl, previewCompressionVersion: PREVIEW_COMPRESSION_VERSION } : {}),
+      };
+      saveLibrary();
+      renderBodyOnly(panel);
+      return { ok: true, themeName: cleanName, previewUrl: savedPreviewUrl || lib.themes[cleanName]?.previewUrl || '' };
+    }
+
+    const existingMeta = lib.themes[cleanName] || {};
+    const fb = parseFilenameFallback(cleanName);
+    const cardName = String(classification?.cardName || fb.designName || cleanName).trim();
+    const incomingAuthor = typeof classification?.author === 'string' ? classification.author.trim() : '';
+    const incomingSeries = typeof classification?.series === 'string' ? classification.series.trim() : '';
+    const incomingNote = typeof classification?.note === 'string' ? classification.note.trim() : '';
+    const incomingStyles = Array.isArray(classification?.styles)
+      ? [...new Set(classification.styles.map(s => String(s || '').trim()).filter(Boolean))]
+      : [];
+
+    // 2. 匹配或创建对应的卡片 designId（优先沿用已有绑定 / 同 designId / 同名同系列同作者卡片）
+    let designId = (existingMeta.design && lib.designs[existingMeta.design]) ? existingMeta.design : '';
+    const requestedDesignId = typeof classification?.designId === 'string' ? classification.designId.trim() : '';
+    if (!designId && requestedDesignId && lib.designs[requestedDesignId]) {
+      designId = requestedDesignId;
+    }
+    if (!designId) {
+      const matchedEntry = Object.entries(lib.designs).find(([, d]) =>
+        (d?.name || '').trim() === cardName
+        && (d?.series || '').trim() === incomingSeries
+        && knownAuthor(d?.author) === knownAuthor(incomingAuthor)
+      );
+      if (matchedEntry) designId = matchedEntry[0];
+    }
+    if (!designId) {
+      designId = requestedDesignId || ('d_' + Math.random().toString(36).slice(2, 10));
+    }
+
+    const prevDesign = lib.designs[designId] || {};
+    const mergedStyles = incomingStyles.length
+      ? incomingStyles
+      : (Array.isArray(prevDesign.styles) ? prevDesign.styles : []);
+
+    // 将美化库传来的配套脚本名/ID 映射到酒馆助手全局脚本 ID
+    const prevBoundScripts = Array.isArray(prevDesign.boundScripts) ? [...prevDesign.boundScripts] : [];
+    if (Array.isArray(classification?.boundScripts) && classification.boundScripts.length) {
+      const helperInfo = getTavernHelperScripts();
+      if (helperInfo.available && helperInfo.flat.length) {
+        for (const rawScript of classification.boundScripts) {
+          const token = String(rawScript || '').trim();
+          if (!token) continue;
+          const stem = token.replace(/\.(json|js)$/i, '').toLowerCase();
+          const hit = helperInfo.byId.get(token)
+            || helperInfo.flat.find(item => item.name === token || item.name.toLowerCase() === stem);
+          if (hit && !prevBoundScripts.includes(hit.id)) prevBoundScripts.push(hit.id);
+        }
+      }
+    }
+
+    lib.designs[designId] = {
+      ...prevDesign,
+      name: cardName || prevDesign.name || cleanName,
+      author: incomingAuthor || prevDesign.author || '未署名',
+      series: incomingSeries !== '' ? incomingSeries : (prevDesign.series || ''),
+      note: incomingNote !== '' ? incomingNote : (prevDesign.note || ''),
+      styles: mergedStyles,
+      favorite: Boolean(classification?.favorite || prevDesign.favorite),
+      ...(prevBoundScripts.length ? { boundScripts: prevBoundScripts } : {}),
+    };
+
+    // 3. 写入单文件版本元数据（颜色/色点/版本标签/日夜/双端/绑定背景/预览图）
+    const defaultAccent = themeAccentColor(state.themesMap[cleanName]);
+    const colorHex = (typeof classification?.colorHex === 'string' && classification.colorHex.trim())
+      ? classification.colorHex.trim().toLowerCase()
+      : (COLOR_PALETTE_MAP[classification?.color || ''] || existingMeta.colorHex || defaultAccent);
+    const color = (typeof classification?.color === 'string' && classification.color.trim())
+      ? classification.color.trim()
+      : (existingMeta.color || colorHex);
+    const label = typeof classification?.label === 'string' ? classification.label.trim() : '';
+    const modeVal = ['day', 'night', 'auto', ''].includes(classification?.mode) ? classification.mode : (existingMeta.mode ?? '');
+    const deviceVal = ['desktop', 'mobile'].includes(classification?.device) ? classification.device : '';
+
+    const nextThemeMeta = {
+      ...existingMeta,
+      design: designId,
+      detachedFromCard: undefined,
+      color,
+      colorHex,
+      colorTransparent: classification?.colorTransparent === true ? true : undefined,
+      label: label || undefined,
+      mode: modeVal,
+      favorite: Boolean(classification?.favorite || lib.designs[designId].favorite),
+      importedAt: existingMeta.importedAt || Date.now(),
+      ...(Number.isFinite(classification?.versionOrder) ? { versionOrder: classification.versionOrder } : {}),
+      ...(savedPreviewUrl ? { previewUrl: savedPreviewUrl, previewCompressionVersion: PREVIEW_COMPRESSION_VERSION } : {}),
+    };
+    delete nextThemeMeta.pairId;
+    if (deviceVal) nextThemeMeta.device = deviceVal;
+    else delete nextThemeMeta.device;
+
+    if (typeof classification?.boundBackground === 'string' && classification.boundBackground.trim()) {
+      nextThemeMeta.boundBackground = classification.boundBackground.trim();
+    }
+
+    lib.themes[cleanName] = nextThemeMeta;
+    saveLibrary();
+    renderToolbar(panel);
+    renderBodyOnly(panel);
+
+    return { ok: true, themeName: cleanName, designId, previewUrl: nextThemeMeta.previewUrl || '' };
+  }
+
+  window.__TAURITAVERN_THEME_DECK_IMPORT__ = importThemeFromTavernShell;
+  window.__TAURITAVERN_THEME_MANAGER_IMPORT_CLASSIFICATION__ = importThemeFromTavernShell;
+  window.__TAURITAVERN_THEME_DECK_API__ = {
+    version: '3.2.0-tt',
+    importTheme: importThemeFromTavernShell,
+    getLibrary: () => getLibrary(),
+    refresh: async () => {
+      await syncThemesFromSillyTavern();
+      renderToolbar(panel);
+      renderBodyOnly(panel);
+    },
+  };
+
   observer.observe(themesSelect, { childList: true });
 });
