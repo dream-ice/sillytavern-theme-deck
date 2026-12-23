@@ -267,6 +267,7 @@ const state = {
   multiSelectMode: false,
   checkedDesignKeys: new Set(),
   batchDeleteInProgress: false,
+  rollVisitedKeys: new Set(),
 };
 
 function getLibrary() {
@@ -1658,6 +1659,10 @@ function openSettingsModal(panel, recognitionOnly = false) {
         <label for="tm2-setting-recognition">启用自定义识别整理</label>
         <label class="tm2-setting-switch" aria-label="启用自定义识别整理"><input id="tm2-setting-recognition" type="checkbox" role="switch" data-recognition="enabled" ${editingRecognitionConfig(backdrop).enabled ? 'checked' : ''}><span class="tm2-setting-track"></span></label>
       </div>
+      <div class="tm2-settings-row">
+        <label for="tm2-setting-random-roll">启用主题随机 Roll</label>
+        <label class="tm2-setting-switch" aria-label="启用主题随机 Roll"><input id="tm2-setting-random-roll" type="checkbox" role="switch" data-setting="randomRollEnabled" ${getRollConfig().enabled ? 'checked' : ''}><span class="tm2-setting-track"></span></label>
+      </div>
       <div class="tm2-settings-config-actions">
         <button type="button" class="menu_button tm2-config-import"><i class="fa-solid fa-file-import"></i> 导入配置</button>
         <button type="button" class="menu_button tm2-config-export"><i class="fa-solid fa-file-export"></i> 导出配置</button>
@@ -1974,6 +1979,11 @@ function openSettingsModal(panel, recognitionOnly = false) {
       saveSettingsDebounced();
       renderToolbar(panel);
       renderBodyOnly(panel);
+      return;
+    }
+    if (setting === 'randomRollEnabled') {
+      saveRollConfig({ enabled: event.target.checked });
+      renderToolbar(panel);
       return;
     }
     if (setting === 'cardHeight') {
@@ -3193,6 +3203,403 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
 // ============================================================================
 // 将顶部搜索栏与下方动态内容区彻底分离，打字时绝不重建 <input id="tm2-search-box">
 // ============================================================================
+// 主题随机 Roll
+// ============================================================================
+function getRollConfig() {
+  const lib = getLibrary();
+  const raw = lib.rollConfig || {};
+  return {
+    enabled: Boolean(raw.enabled),
+    onlyFavorites: Boolean(raw.onlyFavorites),
+    authors: Array.isArray(raw.authors) ? raw.authors.filter(Boolean) : [],
+    series: Array.isArray(raw.series) ? raw.series.filter(Boolean) : [],
+    styles: Array.isArray(raw.styles) ? raw.styles.filter(Boolean) : [],
+    randomVariant: raw.randomVariant !== false,
+    noRepeat: raw.noRepeat !== false,
+  };
+}
+
+function saveRollConfig(patch) {
+  const lib = getLibrary();
+  const next = { ...getRollConfig(), ...patch };
+  lib.rollConfig = next;
+  state.rollVisitedKeys.clear();
+  saveSettingsDebounced();
+  return next;
+}
+
+function hasCustomRollScope(cfg = getRollConfig()) {
+  return Boolean(cfg.onlyFavorites || cfg.authors.length || cfg.series.length || cfg.styles.length);
+}
+
+function formatRollScopeTooltip(cfg = getRollConfig()) {
+  const parts = [];
+  if (cfg.onlyFavorites) parts.push('仅收藏');
+  if (cfg.styles.length) parts.push(`风格 ${cfg.styles.length} 项`);
+  if (cfg.authors.length) parts.push(`作者 ${cfg.authors.length} 项`);
+  if (cfg.series.length) parts.push(`系列 ${cfg.series.length} 项`);
+  const scopeDesc = parts.length ? `当前范围：${parts.join('、')}` : '当前范围：全部主题';
+  return `单击随机 Roll 主题，双击设置抽取范围（${scopeDesc}）`;
+}
+
+function matchesCardFilters(card) {
+  const q = state.searchQuery.trim().toLowerCase();
+  if (q) {
+    const hit = card.name.toLowerCase().includes(q)
+      || card.author.toLowerCase().includes(q)
+      || card.series.toLowerCase().includes(q)
+      || (card.note || '').toLowerCase().includes(q)
+      || card.styles.some(s => s.toLowerCase().includes(q))
+      || card.variants.some(v =>
+        variantFiles(v).some(file => file.toLowerCase().includes(q))
+        || (v.color || '').toLowerCase().includes(q)
+        || (v.label || '').toLowerCase().includes(q)
+      );
+    if (!hit) return false;
+  }
+  if (state.onlyFavorites && !card.favorite) return false;
+  if (state.selectedAuthors.length > 0 && !state.selectedAuthors.includes(card.author)) return false;
+  if (state.selectedStyles.length > 0 && !state.selectedStyles.every(s => card.styles.includes(s))) return false;
+  return true;
+}
+
+function buildSortedShelfEntries(filteredCards, currentTheme) {
+  const lib = getLibrary();
+  const metric = (card, field) => Math.max(0, ...cardAllFiles(card).map(file => {
+    const meta = lib.themes[file] || {};
+    return Number(meta[field]) || 0;
+  }));
+  const importRank = cards => {
+    const imported = Math.max(0, ...cards.map(card => metric(card, 'importedAt')));
+    return { hasRecord: imported > 0, time: imported || Math.max(0, ...cards.map(card => metric(card, 'modifiedAt'))) };
+  };
+  const compareImportRank = (a, b) => {
+    const left = importRank(a), right = importRank(b);
+    return Number(right.hasRecord) - Number(left.hasRecord) || right.time - left.time;
+  };
+  const isAppliedCard = card => Boolean(currentTheme) && card.variants.some(variant => variantMatchesFile(variant, currentTheme));
+  const compareCards = (a, b) => {
+    if (lib.pinCurrentTheme) {
+      const pinned = Number(isAppliedCard(b)) - Number(isAppliedCard(a));
+      if (pinned) return pinned;
+    }
+    const nameOrder = a.name.localeCompare(b.name, 'zh-Hans-CN');
+    if (state.sortBy === 'name-desc') return -nameOrder;
+    if (state.sortBy === 'modified') return metric(b, 'modifiedAt') - metric(a, 'modifiedAt') || nameOrder;
+    if (state.sortBy === 'used') return metric(b, 'lastUsedAt') - metric(a, 'lastUsedAt') || nameOrder;
+    if (state.sortBy === 'imported') return compareImportRank([a], [b]) || nameOrder;
+    return nameOrder;
+  };
+  const sorted = [...filteredCards].sort(compareCards);
+  const shelfEntries = [];
+  if (state.activeSeriesView) {
+    sorted.filter(c => c.series === state.activeSeriesView).forEach(card => {
+      shelfEntries.push({ type: 'card', card });
+    });
+  } else {
+    const bySeries = {};
+    sorted.forEach(c => {
+      if (c.series) {
+        bySeries[c.series] = bySeries[c.series] || [];
+        bySeries[c.series].push(c);
+      }
+    });
+    const emitted = new Set();
+    for (const card of sorted) {
+      if (!card.series || (bySeries[card.series]?.length || 0) < 2) {
+        shelfEntries.push({ type: 'card', card });
+        continue;
+      }
+      if (emitted.has(card.series)) continue;
+      emitted.add(card.series);
+      const sCards = bySeries[card.series];
+      const cover = sCards.find(c => c.variants.some(v => variantMatchesFile(v, currentTheme))) || sCards[0];
+      shelfEntries.push({ type: 'stack', seriesName: card.series, cards: sCards, coverCard: cover });
+    }
+    shelfEntries.sort((a, b) => {
+      if (lib.pinCurrentTheme) {
+        const isAppliedEntry = entry => entry.type === 'stack' ? entry.cards.some(isAppliedCard) : isAppliedCard(entry.card);
+        const pinned = Number(isAppliedEntry(b)) - Number(isAppliedEntry(a));
+        if (pinned) return pinned;
+      }
+      const nameA = a.type === 'stack' ? a.seriesName : a.card.name;
+      const nameB = b.type === 'stack' ? b.seriesName : b.card.name;
+      const nameOrder = nameA.localeCompare(nameB, 'zh-Hans-CN');
+      if (state.sortBy === 'name-desc') return -nameOrder;
+      if (state.sortBy === 'imported') return compareImportRank(a.type === 'stack' ? a.cards : [a.card], b.type === 'stack' ? b.cards : [b.card]) || nameOrder;
+      if (state.sortBy === 'modified' || state.sortBy === 'used') {
+        const field = state.sortBy === 'modified' ? 'modifiedAt' : 'lastUsedAt';
+        const score = entry => Math.max(0, ...(entry.type === 'stack' ? entry.cards : [entry.card]).map(card => metric(card, field)));
+        return score(b) - score(a) || nameOrder;
+      }
+      return nameOrder;
+    });
+  }
+  return shelfEntries;
+}
+
+function getRollCandidateCards(allCards, cfg = getRollConfig(), selectedOnly = false) {
+  if (selectedOnly) {
+    return allCards.filter(c => state.checkedDesignKeys.has(c.designId) && c.variants.length > 0);
+  }
+  return allCards.filter(card => {
+    if (!card.variants.length) return false;
+    if (cfg.onlyFavorites && !card.favorite) return false;
+    if (cfg.authors.length > 0 && !cfg.authors.includes(card.author)) return false;
+    if (cfg.series.length > 0 && !cfg.series.includes(card.series)) return false;
+    if (cfg.styles.length > 0 && !card.styles.some(s => cfg.styles.includes(s))) return false;
+    return true;
+  });
+}
+
+function pickRollVariant(card, randomVariant, currentTheme, avoidCurrentVariant = false) {
+  const variants = card.variants || [];
+  if (!variants.length) return null;
+  if (!randomVariant) {
+    return getActiveVariant(card, currentTheme) || variants[0];
+  }
+  const groups = new Map();
+  for (const v of variants) {
+    const key = variantGroupKey(v);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(v);
+  }
+  let groupEntries = Array.from(groups.values());
+  if (avoidCurrentVariant && currentTheme && groupEntries.length > 1) {
+    const nonCurrentGroups = groupEntries.filter(list => !list.some(v => variantMatchesFile(v, currentTheme)));
+    if (nonCurrentGroups.length) groupEntries = nonCurrentGroups;
+  }
+  const chosenGroup = groupEntries[Math.floor(Math.random() * groupEntries.length)];
+  if (chosenGroup.length === 1) return chosenGroup[0];
+  if (getLibrary().followSystem) {
+    const targetMode = currentAppearanceIsDark() ? 'night' : 'day';
+    const matched = chosenGroup.find(v => v.mode === targetMode);
+    if (matched) return matched;
+  }
+  let pool = chosenGroup;
+  if (avoidCurrentVariant && currentTheme && pool.length > 1) {
+    const nonCurrent = pool.filter(v => !variantMatchesFile(v, currentTheme));
+    if (nonCurrent.length) pool = nonCurrent;
+  }
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function formatRollVariantLabel(variant) {
+  if (!variant) return '';
+  const parts = [];
+  const color = (variant.color || '').trim();
+  const label = (variant.label || '').trim();
+  if (color && color !== '默认') parts.push(color);
+  if (label && label !== color) parts.push(label);
+  if (variant.mode === 'day') parts.push('日间');
+  else if (variant.mode === 'night') parts.push('夜间');
+  return parts.join(' / ');
+}
+
+function triggerDiceSpinAnimation(panel) {
+  panel.querySelectorAll('.tm2-roll-dice-icon').forEach(icon => {
+    icon.classList.remove('tm2-dice-spin');
+    void icon.offsetWidth;
+    icon.classList.add('tm2-dice-spin');
+  });
+}
+
+async function rollRandomTheme(panel, selectedOnly = false) {
+  const allCards = buildDesignCards();
+  const cfg = getRollConfig();
+  const candidates = getRollCandidateCards(allCards, cfg, selectedOnly);
+
+  if (!candidates.length) {
+    toastr.info(selectedOnly ? '请先勾选至少一张卡片再随机 Roll' : '当前抽取范围内没有符合条件的主题，双击骰子可调整范围');
+    return;
+  }
+
+  const select = document.getElementById('themes');
+  const currentTheme = select ? select.value : (power_user?.theme || '');
+  const isCurrentCard = card => Boolean(currentTheme) && card.variants.some(v => variantMatchesFile(v, currentTheme));
+
+  let pool = candidates;
+  if (cfg.noRepeat && candidates.length > 1) {
+    const unvisited = candidates.filter(c => !state.rollVisitedKeys.has(c.designId) && !isCurrentCard(c));
+    if (unvisited.length > 0) {
+      pool = unvisited;
+    } else {
+      state.rollVisitedKeys.clear();
+      const notCurrent = candidates.filter(c => !isCurrentCard(c));
+      pool = notCurrent.length ? notCurrent : candidates;
+    }
+  } else if (candidates.length > 1) {
+    const notCurrent = candidates.filter(c => !isCurrentCard(c));
+    if (notCurrent.length) pool = notCurrent;
+  }
+
+  const pickedCard = pool[Math.floor(Math.random() * pool.length)];
+  const pickedVariant = pickRollVariant(pickedCard, cfg.randomVariant, currentTheme, candidates.length === 1);
+  if (!pickedVariant?.fileName) {
+    toastr.warning('未能找到可应用的主题文件');
+    return;
+  }
+
+  if (candidates.length === 1 && variantMatchesFile(pickedVariant, currentTheme)) {
+    triggerDiceSpinAnimation(panel);
+    toastr.info(`当前抽取范围内仅有「${pickedCard.name}」这 1 款主题`);
+    return;
+  }
+
+  if (cfg.noRepeat) state.rollVisitedKeys.add(pickedCard.designId);
+  state.selectedVariantByDesign[pickedCard.designId] = pickedVariant.fileName;
+  rememberGroupVariant(pickedCard, pickedVariant);
+  const variantText = formatRollVariantLabel(pickedVariant);
+
+  await applyThemeByFile(pickedVariant.fileName, panel);
+  triggerDiceSpinAnimation(panel);
+  showToast(`随机抽中：${pickedCard.name}${variantText ? ` (${variantText})` : ''}`);
+}
+
+function openRollSettingsModal(panel) {
+  const allCards = buildDesignCards();
+  const allStyles = Array.from(new Set(allCards.flatMap(c => c.styles).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  const allAuthors = Array.from(new Set(allCards.map(c => c.author).filter(a => a && !['未整理', '未署名'].includes(a)))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  const allSeries = Array.from(new Set(allCards.map(c => c.series).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'tm2-popup-backdrop';
+  backdrop.addEventListener('pointerdown', () => backdrop.classList.remove('tm2-keyboard-focus'));
+  backdrop.addEventListener('keydown', e => { if (e.key === 'Tab') backdrop.classList.add('tm2-keyboard-focus'); });
+
+  const renderGroup = (title, field, items, selected) => {
+    if (!items.length) return '';
+    return `
+      <div class="tm2-roll-group">
+        <div class="tm2-roll-group-head">
+          <span>${title}</span>
+          <small>${selected.length ? `已选 ${selected.length} 项` : '不限'}</small>
+        </div>
+        <div class="tm2-roll-tags">
+          ${items.map(item => `
+            <button type="button" class="tm2-tag-btn ${selected.includes(item) ? 'tm2-selected' : ''}"
+                    data-roll-field="${field}" data-roll-value="${escapeHtml(item)}">
+              <span>${escapeHtml(item)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  };
+
+  function renderDialog() {
+    const cfg = getRollConfig();
+    const matchedCount = getRollCandidateCards(allCards, cfg).length;
+    backdrop.innerHTML = `
+      <div class="tm2-popup-dialog tm2-settings-dialog tm2-roll-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="tm2-roll-settings-title">
+        <div class="tm2-settings-header">
+          <div class="tm2-settings-title-wrap">
+            <strong id="tm2-roll-settings-title">随机 Roll 抽取范围</strong>
+            <span class="tm2-roll-match-badge ${matchedCount === 0 ? 'tm2-roll-match-empty' : ''}">命中 ${matchedCount} 张</span>
+          </div>
+          <div class="tm2-settings-header-actions">
+            <button type="button" class="tm2-settings-close" data-roll-act="close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+        </div>
+        <div class="tm2-roll-settings-body">
+          <div class="tm2-settings-row">
+            <label for="tm2-roll-only-fav">仅抽取收藏主题</label>
+            <label class="tm2-setting-switch" aria-label="仅抽取收藏主题">
+              <input id="tm2-roll-only-fav" type="checkbox" role="switch" data-roll-switch="onlyFavorites" ${cfg.onlyFavorites ? 'checked' : ''} />
+              <span class="tm2-setting-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          ${renderGroup('风格', 'styles', allStyles, cfg.styles)}
+          ${renderGroup('作者', 'authors', allAuthors, cfg.authors)}
+          ${renderGroup('系列', 'series', allSeries, cfg.series)}
+          <div class="tm2-settings-row">
+            <label for="tm2-roll-random-variant">同时随机颜色 / 款式版本</label>
+            <label class="tm2-setting-switch" aria-label="同时随机颜色或款式版本">
+              <input id="tm2-roll-random-variant" type="checkbox" role="switch" data-roll-switch="randomVariant" ${cfg.randomVariant ? 'checked' : ''} />
+              <span class="tm2-setting-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="tm2-settings-row">
+            <label for="tm2-roll-no-repeat">本轮防重复抽取</label>
+            <label class="tm2-setting-switch" aria-label="本轮防重复抽取">
+              <input id="tm2-roll-no-repeat" type="checkbox" role="switch" data-roll-switch="noRepeat" ${cfg.noRepeat ? 'checked' : ''} />
+              <span class="tm2-setting-track" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+        <div class="tm2-roll-settings-footer">
+          <button type="button" class="menu_button" data-roll-act="reset" ${hasCustomRollScope(cfg) ? '' : 'disabled'}>重置范围</button>
+          <div class="tm2-roll-settings-footer-right">
+            <button type="button" class="menu_button tm2-roll-now-btn" data-roll-act="roll-now" ${matchedCount === 0 ? 'disabled' : ''}>
+              <i class="fa-solid fa-dice"></i> 立即 Roll
+            </button>
+            <button type="button" class="menu_button" data-roll-act="close">完成</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+  };
+  const onKeyDown = e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  };
+
+  ['mousedown', 'touchstart'].forEach(evt => backdrop.addEventListener(evt, e => e.stopPropagation()));
+  backdrop.addEventListener('click', async e => {
+    e.stopPropagation();
+    if (e.target === backdrop) { close(); return; }
+    const actEl = e.target.closest('[data-roll-act]');
+    if (actEl) {
+      const act = actEl.getAttribute('data-roll-act');
+      if (act === 'close') {
+        close();
+      } else if (act === 'reset') {
+        saveRollConfig({ onlyFavorites: false, authors: [], series: [], styles: [] });
+        renderToolbar(panel);
+        renderDialog();
+      } else if (act === 'roll-now') {
+        close();
+        await rollRandomTheme(panel);
+      }
+      return;
+    }
+    const tagBtn = e.target.closest('[data-roll-field]');
+    if (tagBtn) {
+      const field = tagBtn.getAttribute('data-roll-field');
+      const value = tagBtn.getAttribute('data-roll-value');
+      const cfg = getRollConfig();
+      const list = Array.isArray(cfg[field]) ? [...cfg[field]] : [];
+      const idx = list.indexOf(value);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(value);
+      saveRollConfig({ [field]: list });
+      renderToolbar(panel);
+      renderDialog();
+    }
+  });
+
+  backdrop.addEventListener('change', e => {
+    const sw = e.target.closest('[data-roll-switch]');
+    if (!sw) return;
+    const key = sw.getAttribute('data-roll-switch');
+    saveRollConfig({ [key]: sw.checked });
+    renderToolbar(panel);
+    renderDialog();
+  });
+
+  renderDialog();
+  document.addEventListener('keydown', onKeyDown);
+  document.body.appendChild(backdrop);
+}
+
+// ============================================================================
 function renderToolbar(panel) {
   let toolbarWrap = panel.querySelector('.tm2-toolbar-host');
   if (!toolbarWrap) {
@@ -3202,6 +3609,7 @@ function renderToolbar(panel) {
   }
 
   const allCards = buildDesignCards();
+  const rollCfg = getRollConfig();
   const selectedFilesCount = allCards
     .filter(c => state.checkedDesignKeys.has(c.designId))
     .reduce((acc, c) => acc + cardAllFiles(c).length, 0);
@@ -3224,6 +3632,11 @@ function renderToolbar(panel) {
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
+        ${rollCfg.enabled ? `<button type="button" id="tm2-random-roll-btn"
+                class="menu_button menu_button_icon tm2-icon-btn ${hasCustomRollScope(rollCfg) ? 'tm2-active' : ''}"
+                data-action="random-roll" title="${escapeHtml(formatRollScopeTooltip(rollCfg))}" aria-label="主题随机 Roll">
+          <i class="fa-solid fa-dice tm2-roll-dice-icon"></i>
+        </button>` : ''}
         ${getRecognitionConfig().enabled ? `<button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="auto-recognition" title="单击打开自定义识别设置，双击整理未归属文件" aria-label="自定义识别整理"><i class="fa-solid fa-wand-magic-sparkles"></i></button>` : ''}
         <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="open-settings" title="主题管理设置" aria-label="主题管理设置"><i class="fa-solid fa-gear"></i></button>
         <span class="menu_button menu_button_icon tm2-icon-btn tm2-sort-control" title="排序方式">
@@ -3270,6 +3683,7 @@ function renderToolbar(panel) {
           已选 ${state.checkedDesignKeys.size} 张卡 (${selectedFilesCount} 个文件)
         </span>
           <div style="display:flex;gap:4px;flex-shrink:0;">
+            ${rollCfg.enabled ? '<button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="random-roll-selected" title="在已选卡片中随机 Roll"><i class="fa-solid fa-dice tm2-roll-dice-icon"></i></button>' : ''}
             <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="batch-select-all" title="全选/取消全选"><i class="fa-solid fa-check-double"></i></button>
             <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="batch-organize" title="批量设置卡片标签/作者/系列"><i class="fa-solid fa-tag"></i></button>
             <button type="button" class="menu_button menu_button_icon tm2-icon-btn" data-action="batch-fav" title="批量收藏"><i class="fa-solid fa-star"></i></button>
@@ -3306,108 +3720,14 @@ function renderBodyOnly(panel) {
     }
   }
 
-  const matchesSearch = (card) => {
-    const q = state.searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    if (card.name.toLowerCase().includes(q)) return true;
-    if (card.author.toLowerCase().includes(q)) return true;
-    if (card.series.toLowerCase().includes(q)) return true;
-    if ((card.note || '').toLowerCase().includes(q)) return true;
-    if (card.styles.some(s => s.toLowerCase().includes(q))) return true;
-    return card.variants.some(v =>
-      variantFiles(v).some(file => file.toLowerCase().includes(q))
-      || (v.color || '').toLowerCase().includes(q)
-      || (v.label || '').toLowerCase().includes(q)
-    );
-  };
-
-  const matchesFav = (card) => !state.onlyFavorites || card.favorite;
-
   const allAuthors = Array.from(new Set(allCards.map(c => c.author).filter(a => a && !['未整理', '未署名'].includes(a))));
   const allStyles = Array.from(new Set(allCards.flatMap(c => c.styles).filter(Boolean)));
 
-  const filteredCards = allCards.filter(card => {
-    if (!matchesSearch(card)) return false;
-    if (!matchesFav(card)) return false;
-    if (state.selectedAuthors.length > 0 && !state.selectedAuthors.includes(card.author)) return false;
-    if (state.selectedStyles.length > 0 && !state.selectedStyles.every(s => card.styles.includes(s))) return false;
-    return true;
-  });
+  const filteredCards = allCards.filter(matchesCardFilters);
 
-  const lib = getLibrary();
   const key = JSON.stringify([state.searchQuery, state.selectedAuthors, state.selectedStyles, state.onlyFavorites, state.activeSeriesView, state.sortBy]);
   if (state.filterKey !== key) { state.page = 1; state.filterKey = key; }
-  const metric = (card, field) => Math.max(0, ...cardAllFiles(card).map(file => {
-    const meta = lib.themes[file] || {};
-    return Number(meta[field]) || 0;
-  }));
-  const importRank = cards => {
-    const imported = Math.max(0, ...cards.map(card => metric(card, 'importedAt')));
-    return { hasRecord: imported > 0, time: imported || Math.max(0, ...cards.map(card => metric(card, 'modifiedAt'))) };
-  };
-  const compareImportRank = (a, b) => {
-    const left = importRank(a), right = importRank(b);
-    return Number(right.hasRecord) - Number(left.hasRecord) || right.time - left.time;
-  };
-  const isAppliedCard = card => Boolean(currentTheme) && card.variants.some(variant => variantMatchesFile(variant, currentTheme));
-  const compareCards = (a, b) => {
-    if (lib.pinCurrentTheme) {
-      const pinned = Number(isAppliedCard(b)) - Number(isAppliedCard(a));
-      if (pinned) return pinned;
-    }
-    const nameOrder = a.name.localeCompare(b.name, 'zh-Hans-CN');
-    if (state.sortBy === 'name-desc') return -nameOrder;
-    if (state.sortBy === 'modified') return metric(b, 'modifiedAt') - metric(a, 'modifiedAt') || nameOrder;
-    if (state.sortBy === 'used') return metric(b, 'lastUsedAt') - metric(a, 'lastUsedAt') || nameOrder;
-    if (state.sortBy === 'imported') return compareImportRank([a], [b]) || nameOrder;
-    return nameOrder;
-  };
-  filteredCards.sort(compareCards);
-  const shelfEntries = [];
-  if (state.activeSeriesView) {
-    filteredCards.filter(c => c.series === state.activeSeriesView).forEach(card => {
-      shelfEntries.push({ type: 'card', card });
-    });
-  } else {
-    const bySeries = {};
-    filteredCards.forEach(c => {
-      if (c.series) {
-        bySeries[c.series] = bySeries[c.series] || [];
-        bySeries[c.series].push(c);
-      }
-    });
-    const emitted = new Set();
-    for (const card of filteredCards) {
-      if (!card.series || (bySeries[card.series]?.length || 0) < 2) {
-        shelfEntries.push({ type: 'card', card });
-        continue;
-      }
-      if (emitted.has(card.series)) continue;
-      emitted.add(card.series);
-      const sCards = bySeries[card.series];
-      const cover = sCards.find(c => c.variants.some(v => variantMatchesFile(v, currentTheme))) || sCards[0];
-      shelfEntries.push({ type: 'stack', seriesName: card.series, cards: sCards, coverCard: cover });
-    }
-  }
-
-  if (!state.activeSeriesView) shelfEntries.sort((a, b) => {
-    if (lib.pinCurrentTheme) {
-      const isAppliedEntry = entry => entry.type === 'stack' ? entry.cards.some(isAppliedCard) : isAppliedCard(entry.card);
-      const pinned = Number(isAppliedEntry(b)) - Number(isAppliedEntry(a));
-      if (pinned) return pinned;
-    }
-    const nameA = a.type === 'stack' ? a.seriesName : a.card.name;
-    const nameB = b.type === 'stack' ? b.seriesName : b.card.name;
-    const nameOrder = nameA.localeCompare(nameB, 'zh-Hans-CN');
-    if (state.sortBy === 'name-desc') return -nameOrder;
-    if (state.sortBy === 'imported') return compareImportRank(a.type === 'stack' ? a.cards : [a.card], b.type === 'stack' ? b.cards : [b.card]) || nameOrder;
-    if (state.sortBy === 'modified' || state.sortBy === 'used') {
-      const field = state.sortBy === 'modified' ? 'modifiedAt' : 'lastUsedAt';
-      const score = entry => Math.max(0, ...(entry.type === 'stack' ? entry.cards : [entry.card]).map(card => metric(card, field)));
-      return score(b) - score(a) || nameOrder;
-    }
-    return nameOrder;
-  });
+  const shelfEntries = buildSortedShelfEntries(filteredCards, currentTheme);
   const totalPages = Math.max(1, Math.ceil(shelfEntries.length / state.pageSize));
   state.page = Math.max(1, Math.min(state.page, totalPages));
   const pageEntries = shelfEntries.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
@@ -3671,6 +3991,7 @@ function renderBodyOnly(panel) {
 // 面板事件委托
 function bindPanelEvents(panel) {
   let recognitionClickTimer;
+  let rollClickTimer;
   let notePopover = null;
   let noteAnchor = null;
   let notePinned = false;
@@ -3890,6 +4211,16 @@ function bindPanelEvents(panel) {
       if (inp) inp.value = '';
       actionEl.style.display = 'none';
       renderBodyOnly(panel);
+    } else if (action === 'random-roll') {
+      if (e.detail > 1) {
+        clearTimeout(rollClickTimer);
+        e.stopPropagation();
+        openRollSettingsModal(panel);
+      } else {
+        rollClickTimer = setTimeout(() => { rollRandomTheme(panel); }, 250);
+      }
+    } else if (action === 'random-roll-selected') {
+      await rollRandomTheme(panel, true);
     } else if (action === 'auto-recognition') {
       if (e.detail > 1) {
         clearTimeout(recognitionClickTimer);

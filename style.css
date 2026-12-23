@@ -2021,4 +2021,130 @@ select#themes,
   }
 }
 
+/* ============================================================================
+ * 主题随机 Roll 动效与范围设置弹窗
+ * ============================================================================ */
+@keyframes tm2-dice-spin {
+  0% { transform: rotate(0deg) scale(1); }
+  45% { transform: rotate(210deg) scale(1.16); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+#theme-manager-panel .tm2-dice-spin {
+  animation: tm2-dice-spin 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tm2-popup-dialog.tm2-roll-settings-dialog {
+  max-width: min(480px, calc(100vw - 32px));
+}
+
+.tm2-popup-dialog .tm2-roll-match-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor) 55%, var(--SmartThemeBorderColor));
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 18%, var(--SmartThemeBlurTintColor));
+  color: var(--SmartThemeBodyColor);
+  white-space: nowrap;
+}
+
+.tm2-popup-dialog .tm2-roll-match-badge.tm2-roll-match-empty {
+  border-color: var(--SmartThemeBorderColor);
+  background-color: color-mix(in srgb, var(--SmartThemeBodyColor) 8%, var(--SmartThemeBlurTintColor));
+  opacity: 0.7;
+}
+
+.tm2-popup-dialog .tm2-roll-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(65vh, 520px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.tm2-popup-dialog .tm2-roll-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background-color: color-mix(in srgb, var(--SmartThemeBodyColor) 4%, var(--SmartThemeBlurTintColor));
+}
+
+.tm2-popup-dialog .tm2-roll-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tm2-popup-dialog .tm2-roll-group-head small {
+  font-weight: 400;
+  opacity: 0.65;
+  font-size: 11px;
+}
+
+.tm2-popup-dialog .tm2-roll-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tm2-popup-dialog .tm2-roll-tags .tm2-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background-color: color-mix(in srgb, var(--SmartThemeBodyColor) 5%, var(--SmartThemeBlurTintColor));
+  color: color-mix(in srgb, var(--SmartThemeBodyColor) 88%, transparent);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tm2-popup-dialog .tm2-roll-tags .tm2-tag-btn:hover {
+  border-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 65%, var(--SmartThemeBorderColor));
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 14%, var(--SmartThemeBlurTintColor));
+}
+
+.tm2-popup-dialog .tm2-roll-tags .tm2-tag-btn.tm2-selected {
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 28%, var(--SmartThemeBlurTintColor));
+  border-color: var(--SmartThemeQuoteColor);
+  color: var(--SmartThemeBodyColor);
+  font-weight: 600;
+}
+
+.tm2-popup-dialog .tm2-roll-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.tm2-popup-dialog .tm2-roll-settings-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tm2-popup-dialog .tm2-roll-settings-footer button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tm2-popup-dialog .tm2-roll-now-btn {
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 26%, var(--SmartThemeBlurTintColor)) !important;
+  border-color: var(--SmartThemeQuoteColor) !important;
+  font-weight: 600;
+}
+
+
 
