@@ -3725,6 +3725,7 @@ function renderBodyOnly(panel) {
 
   const filteredCards = allCards.filter(matchesCardFilters);
 
+  const lib = getLibrary();
   const key = JSON.stringify([state.searchQuery, state.selectedAuthors, state.selectedStyles, state.onlyFavorites, state.activeSeriesView, state.sortBy]);
   if (state.filterKey !== key) { state.page = 1; state.filterKey = key; }
   const shelfEntries = buildSortedShelfEntries(filteredCards, currentTheme);
