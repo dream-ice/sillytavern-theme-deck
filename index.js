@@ -2236,9 +2236,6 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
   let bgClickTimer = null;
   let lastBgClickFile = null;
   let lastBgClickAt = 0;
-  let previewBtnClickTimer = null;
-  let lastPreviewClickFile = null;
-  let lastPreviewClickAt = 0;
 
   function versionDisplayGroups() {
     const buckets = new Map();
@@ -2499,7 +2496,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
               <summary class="tm2-version-more-btn" title="更多操作" aria-label="更多操作"><i class="fa-solid fa-ellipsis"></i></summary>
               <div class="tm2-version-menu-icons">
                 <button type="button" class="tm2-version-menu-icon" data-org-act="rename-version" data-file="${file}" title="重命名文件" aria-label="重命名文件"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
-                <button type="button" class="tm2-version-menu-icon ${hasPreview ? 'tm2-icon-highlight' : ''}" data-org-act="upload-version-image" data-file="${file}" title="${hasPreview ? '已上传预览图（单击更换，双击查看）' : '上传预览图'}" aria-label="${hasPreview ? '已上传预览图（单击更换，双击查看）' : '上传预览图'}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
+                <button type="button" class="tm2-version-menu-icon ${hasPreview ? 'tm2-icon-highlight' : ''}" data-org-act="upload-version-image" data-file="${file}" title="${hasPreview ? '已上传预览图（点击查看 / 更换 / 删除）' : '上传预览图'}" aria-label="${hasPreview ? '已上传预览图（点击查看 / 更换 / 删除）' : '上传预览图'}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon ${bound ? 'tm2-icon-highlight' : ''}" data-org-act="bind-version-background" data-file="${file}" title="${bound ? '已绑定背景（单击解除，双击重选）' : '绑定背景（单击绑定当前，双击选择背景）'}" aria-label="绑定背景"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon tm2-icon-danger" data-org-act="remove-file-from-card" data-file="${file}" title="${canRemove ? '移出卡片' : '卡片至少保留一个文件'}" aria-label="移出卡片" ${canRemove ? '' : 'disabled'}><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
               </div>
@@ -3057,7 +3054,6 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
   async function handleOrganizeAction(act, dataFile, btn) {
     if (act === 'cancel') {
       clearTimeout(bgClickTimer);
-      clearTimeout(previewBtnClickTimer);
       backdrop.remove();
     } else if (act === 'background-help') {
       await Popup.show.text('双端与更多操作', '<b>双端适配：</b>点击日夜切换左侧的图标按钮可在「通用 / PC 端 / 移动端」之间循环切换。同一卡片内，颜色/标签与日夜完全相同的 1 个 PC 文件和 1 个移动文件会自动配对为同一个版本（左侧出现连线提示），按当前设备无感切换。<br><br><b>更多操作（⋯）：</b>点开每个文件右侧的「⋯」可展开三个图标——上传预览图、绑定背景（单击绑定/解除当前背景，双击前往选择背景）以及移出卡片。');
@@ -3108,7 +3104,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
     } else if (act === 'upload-version-image') {
       const fileName = dataFile;
       const menu = btn?.closest?.('.tm2-version-menu');
-      const now = Date.now();
+      if (menu) menu.open = false;
       const previewUrl = variantSettings[fileName]?.previewUrl;
       const applyReplacedPreview = (data, updateImage) => {
         if (backdrop.isConnected && variantSettings[fileName]) {
@@ -3120,44 +3116,20 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
         }
       };
       if (!previewUrl) {
-        clearTimeout(previewBtnClickTimer);
-        previewBtnClickTimer = null;
-        lastPreviewClickFile = null;
-        lastPreviewClickAt = 0;
-        if (menu) menu.open = false;
         pickSinglePreviewFile(data => applyReplacedPreview(data));
         return;
       }
-      if (lastPreviewClickFile === fileName && now - lastPreviewClickAt <= 320) {
-        clearTimeout(previewBtnClickTimer);
-        previewBtnClickTimer = null;
-        lastPreviewClickFile = null;
-        lastPreviewClickAt = 0;
-        if (menu) menu.open = false;
-        openPreviewLightbox(previewUrl, fileName, {
-          onReplace: updateImage => pickSinglePreviewFile(data => applyReplacedPreview(data, updateImage)),
-          onDelete: () => {
-            if (backdrop.isConnected && variantSettings[fileName]) {
-              variantSettings[fileName].previewUrl = undefined;
-              variantSettings[fileName].previewCompressionVersion = undefined;
-              renderModal();
-              toastr.info('已删除预览图，点击右下角保存后生效');
-            }
-          },
-        });
-        return;
-      }
-      lastPreviewClickFile = fileName;
-      lastPreviewClickAt = now;
-      clearTimeout(previewBtnClickTimer);
-      previewBtnClickTimer = setTimeout(() => {
-        previewBtnClickTimer = null;
-        lastPreviewClickFile = null;
-        lastPreviewClickAt = 0;
-        if (!backdrop.isConnected) return;
-        if (menu) menu.open = false;
-        pickSinglePreviewFile(data => applyReplacedPreview(data));
-      }, 220);
+      openPreviewLightbox(previewUrl, fileName, {
+        onReplace: updateImage => pickSinglePreviewFile(data => applyReplacedPreview(data, updateImage)),
+        onDelete: () => {
+          if (backdrop.isConnected && variantSettings[fileName]) {
+            variantSettings[fileName].previewUrl = undefined;
+            variantSettings[fileName].previewCompressionVersion = undefined;
+            renderModal();
+            toastr.info('已删除预览图，点击右下角保存后生效');
+          }
+        },
+      });
     } else if (act === 'pick-author') {
       const v = btn.getAttribute('data-val');
       authorInput = authorInput === v ? '' : v;
@@ -3389,7 +3361,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
 
   backdrop.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (e.target === backdrop) { clearTimeout(bgClickTimer); clearTimeout(previewBtnClickTimer); backdrop.remove(); return; }
+    if (e.target === backdrop) { clearTimeout(bgClickTimer); backdrop.remove(); return; }
     const btn = e.target.closest('[data-org-act]');
     if (!btn) return;
     const act = btn.getAttribute('data-org-act');
