@@ -2154,25 +2154,22 @@ select#themes,
 }
 
 #theme-manager-panel .tm2-preview-zoom-btn {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--SmartThemeBorderColor);
-  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor) 82%, transparent);
-  color: var(--SmartThemeBodyColor);
+  border: none;
+  background: transparent;
+  color: color-mix(in srgb, var(--SmartThemeBodyColor) 75%, transparent);
   cursor: zoom-in;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
-  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+  font-size: 12px;
 }
 
 #theme-manager-panel .tm2-preview-zoom-btn:hover {
-  border-color: var(--SmartThemeQuoteColor);
-  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 26%, var(--SmartThemeBlurTintColor));
-  transform: scale(1.06);
+  color: var(--SmartThemeBodyColor);
 }
 
 .tm2-lightbox-backdrop {
