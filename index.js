@@ -635,7 +635,33 @@ function syncBoundScriptsForTheme(fileName) {
   }
 }
 
-function openPreviewLightbox(url, title = '预览图') {
+function pickSinglePreviewFile(onPicked) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  document.body.appendChild(input);
+  let handled = false;
+  const cleanup = () => { if (input.isConnected) input.remove(); };
+  input.addEventListener('change', async () => {
+    if (handled) return;
+    handled = true;
+    const image = input.files?.[0];
+    cleanup();
+    if (!image) return;
+    toastr.info('正在处理预览图…');
+    try {
+      const data = await readPreviewImage(image);
+      await onPicked(data);
+    } catch {
+      toastr.error('无法读取预览图，请重试');
+    }
+  }, { once: true });
+  input.addEventListener('cancel', cleanup, { once: true });
+  input.click();
+}
+
+function openPreviewLightbox(url, title = '预览图', { onReplace = null, onDelete = null } = {}) {
   if (!url) return;
   document.querySelector('.tm2-lightbox-backdrop')?.remove();
   const backdrop = document.createElement('div');
@@ -644,7 +670,11 @@ function openPreviewLightbox(url, title = '预览图') {
     <div class="tm2-lightbox-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
       <div class="tm2-lightbox-header">
         <span class="tm2-lightbox-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-        <button type="button" class="tm2-settings-close tm2-lightbox-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+        <div class="tm2-lightbox-actions">
+          ${onReplace ? '<button type="button" class="tm2-lightbox-btn" data-lb-act="replace" title="更换预览图" aria-label="更换预览图"><i class="fa-solid fa-image"></i></button>' : ''}
+          ${onDelete ? '<button type="button" class="tm2-lightbox-btn tm2-lightbox-btn-danger" data-lb-act="delete" title="删除预览图" aria-label="删除预览图"><i class="fa-solid fa-trash"></i></button>' : ''}
+          <button type="button" class="tm2-lightbox-btn tm2-lightbox-close" data-lb-act="close" title="关闭" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
       <div class="tm2-lightbox-stage">
         <img src="${escapeHtml(url)}" alt="${escapeHtml(title)}" class="tm2-lightbox-img" />
@@ -655,6 +685,10 @@ function openPreviewLightbox(url, title = '预览图') {
     document.removeEventListener('keydown', onKeyDown);
     backdrop.remove();
   };
+  const updateImage = nextUrl => {
+    const img = backdrop.querySelector('.tm2-lightbox-img');
+    if (img && nextUrl) img.src = nextUrl;
+  };
   const onKeyDown = e => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -663,10 +697,25 @@ function openPreviewLightbox(url, title = '预览图') {
     }
   };
   ['mousedown', 'touchstart'].forEach(evt => backdrop.addEventListener(evt, e => e.stopPropagation(), { passive: true }));
-  backdrop.addEventListener('click', e => {
+  backdrop.addEventListener('click', async e => {
     e.stopPropagation();
-    if (e.target === backdrop || e.target.closest('.tm2-lightbox-close') || e.target.classList.contains('tm2-lightbox-stage')) {
+    if (e.target === backdrop || e.target.classList.contains('tm2-lightbox-stage')) {
       close();
+      return;
+    }
+    const actBtn = e.target.closest('[data-lb-act]');
+    if (!actBtn) return;
+    const act = actBtn.getAttribute('data-lb-act');
+    if (act === 'close') {
+      close();
+    } else if (act === 'replace' && onReplace) {
+      await onReplace(updateImage);
+    } else if (act === 'delete' && onDelete) {
+      const confirmed = await Popup.show.confirm('删除预览图', `确定删除「${escapeHtml(title)}」的预览图吗？`, { okButton: '删除', cancelButton: '取消' });
+      if (confirmed === POPUP_RESULT.AFFIRMATIVE) {
+        await onDelete();
+        close();
+      }
     }
   });
   document.addEventListener('keydown', onKeyDown);
@@ -2155,6 +2204,9 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
   let bgClickTimer = null;
   let lastBgClickFile = null;
   let lastBgClickAt = 0;
+  let previewBtnClickTimer = null;
+  let lastPreviewClickFile = null;
+  let lastPreviewClickAt = 0;
 
   function versionDisplayGroups() {
     const buckets = new Map();
@@ -2410,14 +2462,12 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
             `}
           </div>
           <div class="tm2-version-file-actions">
-            ${hasPreview ? `<button type="button" class="tm2-version-thumb-btn" data-org-act="view-version-image" data-file="${file}" title="点击放大查看预览图" aria-label="查看预览图"><img src="${escapeHtml(v.previewUrl)}" alt="预览图" loading="lazy" decoding="async" /></button>` : ''}
             <button type="button" class="menu_button tm2-apply-version ${applied ? 'tm2-version-file-current' : ''}" data-org-act="apply-preview-file" data-file="${file}" title="预览应用${file}" aria-label="应用${file}">${applied ? '当前' : '应用'}</button>
             <details class="tm2-version-menu">
               <summary class="tm2-version-more-btn" title="更多操作" aria-label="更多操作"><i class="fa-solid fa-ellipsis"></i></summary>
               <div class="tm2-version-menu-icons">
                 <button type="button" class="tm2-version-menu-icon" data-org-act="rename-version" data-file="${file}" title="重命名文件" aria-label="重命名文件"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
-                ${hasPreview ? `<button type="button" class="tm2-version-menu-icon" data-org-act="view-version-image" data-file="${file}" title="放大查看预览图" aria-label="放大查看预览图"><i class="fa-solid fa-magnifying-glass-plus" aria-hidden="true"></i></button>` : ''}
-                <button type="button" class="tm2-version-menu-icon ${hasPreview ? 'tm2-icon-highlight' : ''}" data-org-act="upload-version-image" data-file="${file}" title="${hasPreview ? '更换预览图' : '上传预览图'}" aria-label="${hasPreview ? '更换预览图' : '上传预览图'}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
+                <button type="button" class="tm2-version-menu-icon ${hasPreview ? 'tm2-icon-highlight' : ''}" data-org-act="upload-version-image" data-file="${file}" title="${hasPreview ? '已上传预览图（单击更换，双击查看）' : '上传预览图'}" aria-label="${hasPreview ? '已上传预览图（单击更换，双击查看）' : '上传预览图'}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon ${bound ? 'tm2-icon-highlight' : ''}" data-org-act="bind-version-background" data-file="${file}" title="${bound ? '已绑定背景（单击解除，双击重选）' : '绑定背景（单击绑定当前，双击选择背景）'}" aria-label="绑定背景"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon tm2-icon-danger" data-org-act="remove-file-from-card" data-file="${file}" title="${canRemove ? '移出卡片' : '卡片至少保留一个文件'}" aria-label="移出卡片" ${canRemove ? '' : 'disabled'}><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
               </div>
@@ -3021,42 +3071,54 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
           bindBackground(file, selected);
         }
       }, 260);
-    } else if (act === 'view-version-image') {
-      const menu = btn?.closest?.('.tm2-version-menu');
-      if (menu) menu.open = false;
-      const previewUrl = variantSettings[dataFile]?.previewUrl;
-      if (previewUrl) openPreviewLightbox(previewUrl, dataFile);
     } else if (act === 'upload-version-image') {
-      const menu = btn?.closest?.('.tm2-version-menu');
-      if (menu) menu.open = false;
       const fileName = dataFile;
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-      document.body.appendChild(input);
-      let handled = false;
-      const cleanup = () => { if (input.isConnected) input.remove(); };
-      input.addEventListener('change', async () => {
-        if (handled) return;
-        handled = true;
-        const image = input.files?.[0];
-        cleanup();
-        if (image && variantSettings[fileName]) {
-          toastr.info('正在处理预览图…');
-          try {
-            const data = await readPreviewImage(image);
-            if (backdrop.isConnected && variantSettings[fileName]) {
-              variantSettings[fileName].previewUrl = data;
-              variantSettings[fileName].previewCompressionVersion = PREVIEW_COMPRESSION_VERSION;
-              renderModal();
-              toastr.success('预览图已上传，点击右下角保存后生效');
-            }
-          } catch { toastr.error('无法读取预览图，请重试'); }
+      const menu = btn?.closest?.('.tm2-version-menu');
+      const now = Date.now();
+      const applyReplacedPreview = (data, updateImage) => {
+        if (backdrop.isConnected && variantSettings[fileName]) {
+          variantSettings[fileName].previewUrl = data;
+          variantSettings[fileName].previewCompressionVersion = PREVIEW_COMPRESSION_VERSION;
+          if (updateImage) updateImage(data);
+          renderModal();
+          toastr.success('预览图已上传，点击右下角保存后生效');
         }
-      }, { once: true });
-      input.addEventListener('cancel', cleanup, { once: true });
-      input.click();
+      };
+      if (e.detail >= 2 || (lastPreviewClickFile === fileName && now - lastPreviewClickAt <= 320)) {
+        clearTimeout(previewBtnClickTimer);
+        previewBtnClickTimer = null;
+        lastPreviewClickFile = null;
+        lastPreviewClickAt = 0;
+        if (menu) menu.open = false;
+        const previewUrl = variantSettings[fileName]?.previewUrl;
+        if (!previewUrl) {
+          toastr.info('当前版本尚未上传预览图');
+          return;
+        }
+        openPreviewLightbox(previewUrl, fileName, {
+          onReplace: updateImage => pickSinglePreviewFile(data => applyReplacedPreview(data, updateImage)),
+          onDelete: () => {
+            if (backdrop.isConnected && variantSettings[fileName]) {
+              variantSettings[fileName].previewUrl = undefined;
+              variantSettings[fileName].previewCompressionVersion = undefined;
+              renderModal();
+              toastr.info('已删除预览图，点击右下角保存后生效');
+            }
+          },
+        });
+        return;
+      }
+      lastPreviewClickFile = fileName;
+      lastPreviewClickAt = now;
+      clearTimeout(previewBtnClickTimer);
+      previewBtnClickTimer = setTimeout(() => {
+        previewBtnClickTimer = null;
+        lastPreviewClickFile = null;
+        lastPreviewClickAt = 0;
+        if (!backdrop.isConnected) return;
+        if (menu) menu.open = false;
+        pickSinglePreviewFile(data => applyReplacedPreview(data));
+      }, 260);
     } else if (act === 'pick-author') {
       const v = btn.getAttribute('data-val');
       authorInput = authorInput === v ? '' : v;
@@ -3884,6 +3946,7 @@ function renderBodyOnly(panel) {
             ${stackMeta ? `<span class="tm2-pill-count">${stackMeta.cards.length}</span>` : `
               ${card.boundScripts?.length ? `<span class="tm2-link-badge tm2-script-badge" title="已绑定 ${card.boundScripts.length} 个脚本"><i class="fa-solid fa-code"></i></span>` : ''}
               ${activeVar?.boundBackground ? `<span class="tm2-link-badge" title="已绑定背景：${escapeHtml(activeVar.boundBackground)}"><i class="fa-solid fa-link"></i></span>` : ''}
+              ${(!state.multiSelectMode && effectivePreview) ? `<button type="button" class="tm2-preview-zoom-btn" data-action="view-preview" title="放大查看预览图" aria-label="放大查看预览图"><i class="fa-solid fa-magnifying-glass-plus"></i></button>` : ''}
             `}
           </div>
         </div>
@@ -3906,7 +3969,6 @@ function renderBodyOnly(panel) {
                 <details class="tm2-inline-actions tm2-card-menu">
                   <summary class="tm2-action-icon tm2-menu-trigger" title="卡片操作" aria-label="卡片操作"><i class="fa-solid fa-ellipsis"></i></summary>
                   <div class="tm2-menu-actions">
-                    ${effectivePreview ? `<button type="button" class="tm2-action-icon" data-action="view-preview" title="放大查看预览图" aria-label="放大查看预览图"><i class="fa-solid fa-magnifying-glass-plus"></i></button>` : ''}
                     <button type="button" class="tm2-action-icon" data-action="start-rename" title="重命名卡片" aria-label="重命名卡片"><i class="fa-solid fa-pen"></i></button>
                     <button type="button" class="tm2-action-icon" data-action="open-organize" title="整理卡片与版本" aria-label="整理卡片与版本"><i class="fa-solid fa-tag"></i></button>
                     <button type="button" class="tm2-action-icon" data-action="start-del" title="删除卡片及其全部美化文件" aria-label="删除卡片及其全部美化文件"><i class="fa-solid fa-trash"></i></button>
@@ -4696,7 +4758,35 @@ function bindPanelEvents(panel) {
       e.stopPropagation();
       const activeVar = getActiveVariant(cardObj, document.getElementById('themes')?.value || '');
       const previewUrl = activeVar?.previewUrl;
-      if (previewUrl) openPreviewLightbox(previewUrl, cardObj.name || curFile);
+      const targetFiles = activeVar ? variantFiles(activeVar) : (curFile ? [curFile] : []);
+      if (previewUrl) {
+        openPreviewLightbox(previewUrl, cardObj.name || curFile, {
+          onReplace: updateImage => pickSinglePreviewFile(data => {
+            const lib = getLibrary();
+            for (const file of targetFiles) {
+              lib.themes[file] = lib.themes[file] || {};
+              lib.themes[file].previewUrl = data;
+              lib.themes[file].previewCompressionVersion = PREVIEW_COMPRESSION_VERSION;
+            }
+            saveLibrary();
+            renderBodyOnly(panel);
+            updateImage(data);
+            showToast('已更新预览图');
+          }),
+          onDelete: () => {
+            const lib = getLibrary();
+            for (const file of targetFiles) {
+              if (lib.themes[file]) {
+                delete lib.themes[file].previewUrl;
+                delete lib.themes[file].previewCompressionVersion;
+              }
+            }
+            saveLibrary();
+            renderBodyOnly(panel);
+            showToast('已删除预览图');
+          },
+        });
+      }
     } else if (action === 'open-organize' && curFile) {
       e.stopPropagation();
       const orderedFiles = [curFile, ...cardAllFiles(cardObj).filter(f => f !== curFile)];
