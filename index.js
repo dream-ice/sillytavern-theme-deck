@@ -3057,6 +3057,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
   async function handleOrganizeAction(act, dataFile, btn) {
     if (act === 'cancel') {
       clearTimeout(bgClickTimer);
+      clearTimeout(previewBtnClickTimer);
       backdrop.remove();
     } else if (act === 'background-help') {
       await Popup.show.text('双端与更多操作', '<b>双端适配：</b>点击日夜切换左侧的图标按钮可在「通用 / PC 端 / 移动端」之间循环切换。同一卡片内，颜色/标签与日夜完全相同的 1 个 PC 文件和 1 个移动文件会自动配对为同一个版本（左侧出现连线提示），按当前设备无感切换。<br><br><b>更多操作（⋯）：</b>点开每个文件右侧的「⋯」可展开三个图标——上传预览图、绑定背景（单击绑定/解除当前背景，双击前往选择背景）以及移出卡片。');
@@ -3108,6 +3109,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
       const fileName = dataFile;
       const menu = btn?.closest?.('.tm2-version-menu');
       const now = Date.now();
+      const previewUrl = variantSettings[fileName]?.previewUrl;
       const applyReplacedPreview = (data, updateImage) => {
         if (backdrop.isConnected && variantSettings[fileName]) {
           variantSettings[fileName].previewUrl = data;
@@ -3117,17 +3119,21 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
           toastr.success('预览图已上传，点击右下角保存后生效');
         }
       };
-      if (e.detail >= 2 || (lastPreviewClickFile === fileName && now - lastPreviewClickAt <= 320)) {
+      if (!previewUrl) {
         clearTimeout(previewBtnClickTimer);
         previewBtnClickTimer = null;
         lastPreviewClickFile = null;
         lastPreviewClickAt = 0;
         if (menu) menu.open = false;
-        const previewUrl = variantSettings[fileName]?.previewUrl;
-        if (!previewUrl) {
-          toastr.info('当前版本尚未上传预览图');
-          return;
-        }
+        pickSinglePreviewFile(data => applyReplacedPreview(data));
+        return;
+      }
+      if (lastPreviewClickFile === fileName && now - lastPreviewClickAt <= 320) {
+        clearTimeout(previewBtnClickTimer);
+        previewBtnClickTimer = null;
+        lastPreviewClickFile = null;
+        lastPreviewClickAt = 0;
+        if (menu) menu.open = false;
         openPreviewLightbox(previewUrl, fileName, {
           onReplace: updateImage => pickSinglePreviewFile(data => applyReplacedPreview(data, updateImage)),
           onDelete: () => {
@@ -3151,7 +3157,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
         if (!backdrop.isConnected) return;
         if (menu) menu.open = false;
         pickSinglePreviewFile(data => applyReplacedPreview(data));
-      }, 260);
+      }, 220);
     } else if (act === 'pick-author') {
       const v = btn.getAttribute('data-val');
       authorInput = authorInput === v ? '' : v;
@@ -3383,7 +3389,7 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
 
   backdrop.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (e.target === backdrop) { clearTimeout(bgClickTimer); backdrop.remove(); return; }
+    if (e.target === backdrop) { clearTimeout(bgClickTimer); clearTimeout(previewBtnClickTimer); backdrop.remove(); return; }
     const btn = e.target.closest('[data-org-act]');
     if (!btn) return;
     const act = btn.getAttribute('data-org-act');
