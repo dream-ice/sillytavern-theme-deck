@@ -2166,36 +2166,32 @@ select#themes,
 }
 
 /* ============================================================================
- * 预览图缩略图与放大查看（Lightbox）
+ * 预览图右上角放大按钮与放大查看（Lightbox）
  * ============================================================================ */
 #theme-manager-panel .tm2-card {
   contain: layout style;
 }
 
-.tm2-popup-dialog .tm2-version-thumb-btn {
-  width: 26px;
-  height: 26px;
+#theme-manager-panel .tm2-preview-zoom-btn {
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 50%;
   border: 1px solid var(--SmartThemeBorderColor);
-  overflow: hidden;
-  background: color-mix(in srgb, var(--SmartThemeBodyColor) 6%, var(--SmartThemeBlurTintColor));
+  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor) 82%, transparent);
+  color: var(--SmartThemeBodyColor);
   cursor: zoom-in;
-  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: 11px;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
 
-.tm2-popup-dialog .tm2-version-thumb-btn:hover {
+#theme-manager-panel .tm2-preview-zoom-btn:hover {
   border-color: var(--SmartThemeQuoteColor);
-}
-
-.tm2-popup-dialog .tm2-version-thumb-btn img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+  background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 26%, var(--SmartThemeBlurTintColor));
+  transform: scale(1.06);
 }
 
 .tm2-lightbox-backdrop {
@@ -2233,6 +2229,40 @@ select#themes,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tm2-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tm2-lightbox-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: color-mix(in srgb, var(--SmartThemeBodyColor) 6%, var(--SmartThemeBlurTintColor));
+  color: var(--SmartThemeBodyColor, #eee);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tm2-lightbox-btn:hover {
+  border-color: var(--SmartThemeQuoteColor);
+  background: color-mix(in srgb, var(--SmartThemeQuoteColor) 22%, var(--SmartThemeBlurTintColor));
+}
+
+.tm2-lightbox-btn.tm2-lightbox-btn-danger:hover {
+  border-color: #e05252;
+  background: color-mix(in srgb, #e05252 24%, var(--SmartThemeBlurTintColor));
+  color: #ff8a8a;
 }
 
 .tm2-lightbox-stage {
