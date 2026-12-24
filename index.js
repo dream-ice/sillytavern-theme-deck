@@ -635,31 +635,84 @@ function syncBoundScriptsForTheme(fileName) {
   }
 }
 
-async function applyThemeByFile(fileName, panel, exactFile = false) {
+function openPreviewLightbox(url, title = '预览图') {
+  if (!url) return;
+  document.querySelector('.tm2-lightbox-backdrop')?.remove();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'tm2-popup-backdrop tm2-lightbox-backdrop';
+  backdrop.innerHTML = `
+    <div class="tm2-lightbox-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <div class="tm2-lightbox-header">
+        <span class="tm2-lightbox-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+        <button type="button" class="tm2-settings-close tm2-lightbox-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="tm2-lightbox-stage">
+        <img src="${escapeHtml(url)}" alt="${escapeHtml(title)}" class="tm2-lightbox-img" />
+      </div>
+    </div>
+  `;
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+  };
+  const onKeyDown = e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  ['mousedown', 'touchstart'].forEach(evt => backdrop.addEventListener(evt, e => e.stopPropagation(), { passive: true }));
+  backdrop.addEventListener('click', e => {
+    e.stopPropagation();
+    if (e.target === backdrop || e.target.closest('.tm2-lightbox-close') || e.target.classList.contains('tm2-lightbox-stage')) {
+      close();
+    }
+  });
+  document.addEventListener('keydown', onKeyDown);
+  document.body.appendChild(backdrop);
+}
+
+async function applyThemeByFile(fileName, panel, exactFile = false, options = {}) {
   const targetFile = exactFile ? fileName : resolveDeviceFile(fileName);
+  const libBefore = getLibrary();
+  const currentApplied = document.getElementById('themes')?.value || power_user?.theme || '';
+  if (libBefore.confirmBeforeApply && !options.skipConfirm && targetFile && targetFile !== currentApplied) {
+    const meta = libBefore.themes?.[targetFile];
+    const designName = (meta?.design && libBefore.designs?.[meta.design]?.name) || '';
+    const displayLabel = designName && designName !== targetFile
+      ? `${designName}（${targetFile}）`
+      : targetFile;
+    const confirmed = await Popup.show.confirm(
+      '切换主题确认',
+      `确定要切换到「${escapeHtml(displayLabel)}」吗？`,
+      { okButton: '切换主题', cancelButton: '取消' }
+    );
+    if (confirmed !== POPUP_RESULT.AFFIRMATIVE) return false;
+  }
   const sequence = ++themeApplySequence;
   const cached = state.themesMap[targetFile];
   if (cached?.__baibaokuLazyTheme) {
     try {
       const theme = await getCompleteTheme(targetFile, cached);
-      if (sequence !== themeApplySequence) return;
+      if (sequence !== themeApplySequence) return false;
       syncNativeTheme(theme);
     } catch (error) {
       if (sequence === themeApplySequence) toastr.error(error.message || '无法读取完整美化文件');
-      return;
+      return false;
     }
   }
-  if (sequence !== themeApplySequence) return;
+  if (sequence !== themeApplySequence) return false;
   const select = document.getElementById('themes');
-  if (!select) return;
+  if (!select) return false;
   if (!Array.from(select.options).some(option => option.value === targetFile)) {
     toastr.error(`找不到美化文件「${targetFile}」，请刷新页面后重试`);
-    return;
+    return false;
   }
   state.manualExactFile = exactFile ? targetFile : null;
   select.value = targetFile;
   select.dispatchEvent(new Event('change', { bubbles: true }));
-  if (select.value !== targetFile) return;
+  if (select.value !== targetFile) return false;
 
   const lib = getLibrary();
   const pair = getDevicePair(targetFile);
@@ -683,6 +736,7 @@ async function applyThemeByFile(fileName, panel, exactFile = false) {
     if (bgEl) bgEl.click();
   }
   renderBodyOnly(panel);
+  return true;
 }
 
 function applyDeviceMatchedTheme(panel, force = false) {
@@ -692,7 +746,7 @@ function applyDeviceMatchedTheme(panel, force = false) {
   if (!force && state.manualExactFile === currentFile) return false;
   const target = resolveDeviceFile(currentFile);
   if (!target || target === currentFile) return false;
-  applyThemeByFile(target, panel, false);
+  applyThemeByFile(target, panel, false, { skipConfirm: true });
   return true;
 }
 
@@ -775,7 +829,7 @@ function applySystemColorMode(panel, isDark) {
   if (!target) return false;
   state.selectedVariantByDesign[card.designId] = target.fileName;
   rememberGroupVariant(card, target);
-  applyThemeByFile(target.fileName, panel);
+  applyThemeByFile(target.fileName, panel, false, { skipConfirm: true });
   return true;
 }
 
@@ -1106,13 +1160,18 @@ async function savePreviewBlob(blob) {
 
 async function readPreviewImage(file) {
   const optimized = await optimizePreviewBlob(file);
-  try {
-    return await savePreviewBlob(optimized);
-  } catch (error) {
-    console.warn('[ThemeManager] 预览图存储失败，暂时保存在设置中', error);
-    toastr.warning('预览图暂时保存在酒馆设置中，稍后会尝试迁移到文件夹。');
-    return blobToDataUrl(optimized);
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await savePreviewBlob(optimized);
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 250));
+    }
   }
+  console.warn('[ThemeManager] 预览图存储失败，暂时保存在设置中', lastError);
+  toastr.warning('预览图暂时保存在酒馆设置中，稍后会尝试迁移到文件夹。');
+  return blobToDataUrl(optimized);
 }
 
 // Move embedded previews only after the uploaded file can be read back.
@@ -1639,6 +1698,13 @@ function openSettingsModal(panel, recognitionOnly = false) {
         </label>
       </div>
       <div class="tm2-settings-row">
+        <label for="tm2-setting-confirm-apply">切换主题前确认（防误触）</label>
+        <label class="tm2-setting-switch" aria-label="切换主题前确认（防误触）">
+          <input id="tm2-setting-confirm-apply" type="checkbox" role="switch" data-setting="confirmBeforeApply" ${lib.confirmBeforeApply ? 'checked' : ''} />
+          <span class="tm2-setting-track" aria-hidden="true"></span>
+        </label>
+      </div>
+      <div class="tm2-settings-row">
         <div class="tm2-settings-label">
           <label for="tm2-setting-apply">切换颜色/版本和日夜时直接应用</label>
           <button type="button" class="tm2-info-button tm2-settings-help" aria-label="版本切换说明" title="版本切换说明"><i class="fa-solid fa-circle-info"></i></button>
@@ -1979,6 +2045,11 @@ function openSettingsModal(panel, recognitionOnly = false) {
       saveSettingsDebounced();
       renderToolbar(panel);
       renderBodyOnly(panel);
+      return;
+    }
+    if (setting === 'confirmBeforeApply') {
+      lib.confirmBeforeApply = event.target.checked;
+      saveSettingsDebounced();
       return;
     }
     if (setting === 'randomRollEnabled') {
@@ -2339,11 +2410,13 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
             `}
           </div>
           <div class="tm2-version-file-actions">
+            ${hasPreview ? `<button type="button" class="tm2-version-thumb-btn" data-org-act="view-version-image" data-file="${file}" title="点击放大查看预览图" aria-label="查看预览图"><img src="${escapeHtml(v.previewUrl)}" alt="预览图" loading="lazy" decoding="async" /></button>` : ''}
             <button type="button" class="menu_button tm2-apply-version ${applied ? 'tm2-version-file-current' : ''}" data-org-act="apply-preview-file" data-file="${file}" title="预览应用${file}" aria-label="应用${file}">${applied ? '当前' : '应用'}</button>
             <details class="tm2-version-menu">
               <summary class="tm2-version-more-btn" title="更多操作" aria-label="更多操作"><i class="fa-solid fa-ellipsis"></i></summary>
               <div class="tm2-version-menu-icons">
                 <button type="button" class="tm2-version-menu-icon" data-org-act="rename-version" data-file="${file}" title="重命名文件" aria-label="重命名文件"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
+                ${hasPreview ? `<button type="button" class="tm2-version-menu-icon" data-org-act="view-version-image" data-file="${file}" title="放大查看预览图" aria-label="放大查看预览图"><i class="fa-solid fa-magnifying-glass-plus" aria-hidden="true"></i></button>` : ''}
                 <button type="button" class="tm2-version-menu-icon ${hasPreview ? 'tm2-icon-highlight' : ''}" data-org-act="upload-version-image" data-file="${file}" title="${hasPreview ? '更换预览图' : '上传预览图'}" aria-label="${hasPreview ? '更换预览图' : '上传预览图'}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon ${bound ? 'tm2-icon-highlight' : ''}" data-org-act="bind-version-background" data-file="${file}" title="${bound ? '已绑定背景（单击解除，双击重选）' : '绑定背景（单击绑定当前，双击选择背景）'}" aria-label="绑定背景"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
                 <button type="button" class="tm2-version-menu-icon tm2-icon-danger" data-org-act="remove-file-from-card" data-file="${file}" title="${canRemove ? '移出卡片' : '卡片至少保留一个文件'}" aria-label="移出卡片" ${canRemove ? '' : 'disabled'}><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
@@ -2948,26 +3021,41 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
           bindBackground(file, selected);
         }
       }, 260);
+    } else if (act === 'view-version-image') {
+      const menu = btn?.closest?.('.tm2-version-menu');
+      if (menu) menu.open = false;
+      const previewUrl = variantSettings[dataFile]?.previewUrl;
+      if (previewUrl) openPreviewLightbox(previewUrl, dataFile);
     } else if (act === 'upload-version-image') {
+      const menu = btn?.closest?.('.tm2-version-menu');
+      if (menu) menu.open = false;
       const fileName = dataFile;
       const input = document.createElement('input');
-      input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
-      backdrop.appendChild(input);
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      document.body.appendChild(input);
+      let handled = false;
+      const cleanup = () => { if (input.isConnected) input.remove(); };
       input.addEventListener('change', async () => {
+        if (handled) return;
+        handled = true;
         const image = input.files?.[0];
+        cleanup();
         if (image && variantSettings[fileName]) {
+          toastr.info('正在处理预览图…');
           try {
             const data = await readPreviewImage(image);
             if (backdrop.isConnected && variantSettings[fileName]) {
               variantSettings[fileName].previewUrl = data;
               variantSettings[fileName].previewCompressionVersion = PREVIEW_COMPRESSION_VERSION;
               renderModal();
-              toastr.info('预览图已选择，保存整理设置后生效');
+              toastr.success('预览图已上传，点击右下角保存后生效');
             }
-          } catch { toastr.error('无法读取预览图'); }
+          } catch { toastr.error('无法读取预览图，请重试'); }
         }
-        input.remove();
       }, { once: true });
+      input.addEventListener('cancel', cleanup, { once: true });
       input.click();
     } else if (act === 'pick-author') {
       const v = btn.getAttribute('data-val');
@@ -2984,7 +3072,17 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
       renderModal();
     } else if (act === 'switch-organize-tab') {
       activeOrganizeTab = btn.getAttribute('data-tab') === 'versions' ? 'versions' : 'basic';
-      renderModal();
+      const bodyEl = backdrop.querySelector('.tm2-organize-body');
+      if (bodyEl) {
+        bodyEl.setAttribute('data-active-tab', activeOrganizeTab);
+        backdrop.querySelectorAll('.tm2-organize-tab').forEach(tabBtn => {
+          const active = tabBtn.getAttribute('data-tab') === activeOrganizeTab;
+          tabBtn.classList.toggle('tm2-tab-active', active);
+          tabBtn.setAttribute('aria-selected', String(active));
+        });
+      } else {
+        renderModal();
+      }
     } else if (act === 'toggle-script-drawer') {
       showScriptDrawer = !showScriptDrawer;
       renderModal();
@@ -3015,8 +3113,8 @@ function openOrganizeModal(mode, targetFiles, targetDesignIds, allCards, panel) 
     } else if (act === 'apply-preview-file') {
       const f = dataFile;
       if (f) {
-        applyThemeByFile(f, panel, true);
-        renderModal();
+        const ok = await applyThemeByFile(f, panel, true);
+        if (ok && backdrop.isConnected) renderModal();
       }
     } else if (act === 'rename-version') {
       const menu = btn?.closest?.('.tm2-version-menu');
@@ -3451,7 +3549,7 @@ async function rollRandomTheme(panel, selectedOnly = false) {
   rememberGroupVariant(pickedCard, pickedVariant);
   const variantText = formatRollVariantLabel(pickedVariant);
 
-  await applyThemeByFile(pickedVariant.fileName, panel);
+  await applyThemeByFile(pickedVariant.fileName, panel, false, { skipConfirm: true });
   triggerDiceSpinAnimation(panel);
   showToast(`随机抽中：${pickedCard.name}${variantText ? ` (${variantText})` : ''}`);
 }
@@ -3767,7 +3865,7 @@ function renderBodyOnly(panel) {
            data-value="${escapeHtml(curFile)}">
         <div class="tm2-preview" data-action="${stackMeta ? 'apply-or-open' : 'preview-activate'}" ${!stackMeta ? 'title="单击应用，双击更换预览图"' : ''} style="background: ${bgStyle};">
           ${effectivePreview ? `
-            <img src="${escapeHtml(effectivePreview)}" class="tm2-preview-img" alt="${escapeHtml(card.name)}" />
+            <img src="${escapeHtml(effectivePreview)}" class="tm2-preview-img" alt="${escapeHtml(card.name)}" loading="lazy" decoding="async" />
           ` : `
             <div class="tm2-wire-bar" style="width: 68%;"></div>
             <div class="tm2-wire-bar tm2-wire-right" style="width: 46%;"></div>
@@ -3808,6 +3906,7 @@ function renderBodyOnly(panel) {
                 <details class="tm2-inline-actions tm2-card-menu">
                   <summary class="tm2-action-icon tm2-menu-trigger" title="卡片操作" aria-label="卡片操作"><i class="fa-solid fa-ellipsis"></i></summary>
                   <div class="tm2-menu-actions">
+                    ${effectivePreview ? `<button type="button" class="tm2-action-icon" data-action="view-preview" title="放大查看预览图" aria-label="放大查看预览图"><i class="fa-solid fa-magnifying-glass-plus"></i></button>` : ''}
                     <button type="button" class="tm2-action-icon" data-action="start-rename" title="重命名卡片" aria-label="重命名卡片"><i class="fa-solid fa-pen"></i></button>
                     <button type="button" class="tm2-action-icon" data-action="open-organize" title="整理卡片与版本" aria-label="整理卡片与版本"><i class="fa-solid fa-tag"></i></button>
                     <button type="button" class="tm2-action-icon" data-action="start-del" title="删除卡片及其全部美化文件" aria-label="删除卡片及其全部美化文件"><i class="fa-solid fa-trash"></i></button>
@@ -4049,20 +4148,61 @@ function bindPanelEvents(panel) {
   imgInput.type = 'file';
   imgInput.accept = 'image/*';
   imgInput.multiple = true;
-  imgInput.hidden = true;
-  panel.appendChild(imgInput);
+  imgInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  document.body.appendChild(imgInput);
   let uploadTargetFiles = null;
   let uploadActiveFile = null;
   let previewClickTimer = null;
   let lastPreviewTouchTap = null;
   let suppressedPreviewClick = null;
+  let pickerCooldownUntil = 0;
+  let activePointerTrack = null;
+  let lastDragSuppressUntil = 0;
+  let lastScrollSuppressUntil = 0;
+
+  document.getElementById('user-settings-block')?.addEventListener('scroll', () => {
+    lastScrollSuppressUntil = Date.now() + 200;
+    clearTimeout(previewClickTimer);
+  }, { passive: true });
+
+  panel.addEventListener('pointerdown', event => {
+    activePointerTrack = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      moved: false,
+    };
+  }, { passive: true });
+
+  panel.addEventListener('pointermove', event => {
+    if (!activePointerTrack || activePointerTrack.id !== event.pointerId || activePointerTrack.moved) return;
+    if (Math.hypot(event.clientX - activePointerTrack.x, event.clientY - activePointerTrack.y) > 10) {
+      activePointerTrack.moved = true;
+      lastDragSuppressUntil = Date.now() + 360;
+      clearTimeout(previewClickTimer);
+      lastPreviewTouchTap = null;
+    }
+  }, { passive: true });
+
+  panel.addEventListener('pointercancel', () => {
+    activePointerTrack = null;
+    clearTimeout(previewClickTimer);
+  }, { passive: true });
+
+  function isGestureSuppressed() {
+    const now = Date.now();
+    return Boolean(activePointerTrack?.moved || now < lastDragSuppressUntil || now < lastScrollSuppressUntil);
+  }
 
   function openPreviewImagePicker(card, activeFile) {
     if (!card || state.multiSelectMode) return;
+    const now = Date.now();
+    if (now < pickerCooldownUntil) return;
     const activeVar = card.variants.find(variant => variantMatchesFile(variant, activeFile));
     uploadActiveFile = activeVar ? variantFiles(activeVar) : (activeFile ? [activeFile] : []);
     uploadTargetFiles = card.variants.map(variant => variantFiles(variant));
     if (uploadActiveFile.length && uploadTargetFiles.length) {
+      pickerCooldownUntil = now + 450;
       imgInput.value = '';
       imgInput.click();
     }
@@ -4083,6 +4223,12 @@ function bindPanelEvents(panel) {
   });
 
   panel.addEventListener('pointerup', event => {
+    const wasMoved = Boolean(activePointerTrack && activePointerTrack.id === event.pointerId && activePointerTrack.moved);
+    if (activePointerTrack?.id === event.pointerId) activePointerTrack = null;
+    if (wasMoved || isGestureSuppressed()) {
+      lastPreviewTouchTap = null;
+      return;
+    }
     if (event.pointerType !== 'touch') return;
     const preview = event.target.closest('.tm2-preview[data-action="preview-activate"]');
     if (!preview || event.target.closest('button') || state.multiSelectMode) {
@@ -4108,14 +4254,16 @@ function bindPanelEvents(panel) {
     const images = Array.from(e.target.files || []);
     const orderedGroups = uploadTargetFiles ? [...uploadTargetFiles] : [];
     const activeGroup = uploadActiveFile ? [...uploadActiveFile] : [];
+    imgInput.value = '';
+    if (!images.length || !orderedGroups.length) return;
     uploadTargetFiles = null;
     uploadActiveFile = null;
-    if (!images.length || !orderedGroups.length) return;
     if (images.length > orderedGroups.length) {
       toastr.warning(`选择了 ${images.length} 张图片，但此卡片只有 ${orderedGroups.length} 个版本，请重新选择`);
       return;
     }
     const targetGroups = images.length === 1 ? [activeGroup] : orderedGroups.slice(0, images.length);
+    toastr.info('正在处理预览图…');
     try {
       const contents = await Promise.all(images.map(readPreviewImage));
       if (targetGroups.some(group => !group.length || group.some(file => !state.themesMap[file]))) { toastr.warning('部分美化文件已不存在，请重新选择图片'); return; }
@@ -4199,12 +4347,18 @@ function bindPanelEvents(panel) {
 
     if (!actionEl) return;
     const action = actionEl.getAttribute('data-action');
+    if (isGestureSuppressed() && ['preview-activate', 'apply-or-open', 'select-color', 'select-mode'].includes(action)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const openMenu = actionEl.closest('.tm2-card-menu');
     if (openMenu) openMenu.open = false;
-    const allCards = buildDesignCards();
     const cardId = cardEl?.getAttribute('data-card-id');
-    const cardObj = allCards.find(c => c.designId === cardId);
     const curFile = cardEl?.getAttribute('data-value') || '';
+    const needCards = Boolean(cardId) || ['batch-select-all', 'batch-organize', 'batch-fav', 'batch-export-zip', 'start-batch-del', 'confirm-batch-del', 'save-author-tag', 'confirm-delete-author-tag', 'save-style-tag', 'confirm-delete-style-tag'].includes(action);
+    const allCards = needCards ? buildDesignCards() : [];
+    const cardObj = cardId ? allCards.find(c => c.designId === cardId) : null;
 
     if (action === 'clear-search') {
       state.searchQuery = '';
@@ -4538,6 +4692,11 @@ function bindPanelEvents(panel) {
       rememberGroupVariant(cardObj, hit);
       if (getLibrary().applyOnVariantSelect !== false) applyThemeByFile(hit.fileName, panel);
       else renderBodyOnly(panel);
+    } else if (action === 'view-preview' && cardObj) {
+      e.stopPropagation();
+      const activeVar = getActiveVariant(cardObj, document.getElementById('themes')?.value || '');
+      const previewUrl = activeVar?.previewUrl;
+      if (previewUrl) openPreviewLightbox(previewUrl, cardObj.name || curFile);
     } else if (action === 'open-organize' && curFile) {
       e.stopPropagation();
       const orderedFiles = [curFile, ...cardAllFiles(cardObj).filter(f => f !== curFile)];
