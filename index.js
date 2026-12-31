@@ -725,10 +725,53 @@ function openPreviewLightbox(url, title = '预览图', { onReplace = null, onDel
   document.body.appendChild(backdrop);
 }
 
+function getEffectiveBoundBackground(fileName) {
+  if (!fileName) return null;
+  const lib = getLibrary();
+  const pair = getDevicePair(fileName);
+  const boundSource = lib.themes?.[fileName]?.boundBackground
+    ? lib.themes[fileName]
+    : (pair ? (lib.themes?.[pair.desktopFile]?.boundBackground ? lib.themes[pair.desktopFile] : lib.themes?.[pair.mobileFile]) : null);
+  if (!boundSource?.boundBackground) return null;
+  return {
+    bg: boundSource.boundBackground,
+    custom: boundSource.boundBackgroundCustom,
+  };
+}
+
+function resolvePreferredModeFile(fileName, currentApplied) {
+  if (!fileName) return fileName;
+  const lib = getLibrary();
+  const allCards = buildDesignCards();
+  const targetCard = allCards.find(card => card.variants.some(variant => variantMatchesFile(variant, fileName)));
+  const targetVariant = targetCard?.variants.find(variant => variantMatchesFile(variant, fileName));
+  if (!targetCard || !targetVariant || !['day', 'night'].includes(targetVariant.mode)) return fileName;
+
+  let desiredMode = '';
+  if (lib.followSystem) {
+    desiredMode = currentAppearanceIsDark() ? 'night' : 'day';
+  } else if (currentApplied) {
+    const currentCard = allCards.find(card => card.variants.some(variant => variantMatchesFile(variant, currentApplied)));
+    const currentVariant = currentCard?.variants.find(variant => variantMatchesFile(variant, currentApplied));
+    if (currentVariant && ['day', 'night'].includes(currentVariant.mode)) {
+      desiredMode = currentVariant.mode;
+    }
+  }
+  if (!desiredMode || targetVariant.mode === desiredMode) return fileName;
+  const matched = findModeTarget(targetCard.variants, targetVariant, desiredMode);
+  if (!matched) return fileName;
+  state.selectedVariantByDesign[targetCard.designId] = matched.fileName;
+  rememberGroupVariant(targetCard, matched);
+  return matched.fileName;
+}
+
 async function applyThemeByFile(fileName, panel, exactFile = false, options = {}) {
-  const targetFile = exactFile ? fileName : resolveDeviceFile(fileName);
-  const libBefore = getLibrary();
   const currentApplied = document.getElementById('themes')?.value || power_user?.theme || '';
+  const modeResolvedFile = (exactFile || options.skipModeMatch)
+    ? fileName
+    : resolvePreferredModeFile(fileName, currentApplied);
+  const targetFile = exactFile ? modeResolvedFile : resolveDeviceFile(modeResolvedFile);
+  const libBefore = getLibrary();
   if (libBefore.confirmBeforeApply && !options.skipConfirm && targetFile && targetFile !== currentApplied) {
     const meta = libBefore.themes?.[targetFile];
     const designName = (meta?.design && libBefore.designs?.[meta.design]?.name) || '';
@@ -777,15 +820,13 @@ async function applyThemeByFile(fileName, panel, exactFile = false, options = {}
       toastr.info('当前应用的是移动端美化（未配对 PC 端版本），在 PC 端下显示可能异常');
     }
   }
-  const boundSource = lib.themes?.[targetFile]?.boundBackground
-    ? lib.themes[targetFile]
-    : (pair ? (lib.themes?.[pair.desktopFile]?.boundBackground ? lib.themes[pair.desktopFile] : lib.themes?.[pair.mobileFile]) : null);
-  const boundBg = boundSource?.boundBackground;
-  if (boundBg) {
-    const candidates = Array.from(document.querySelectorAll('#bg_menu_content .bg_example, #bg_custom_content .bg_example'));
-    const expectedCustom = boundSource?.boundBackgroundCustom;
-    const bgEl = candidates.find(el => el.getAttribute('bgfile') === boundBg && (expectedCustom === undefined || (el.getAttribute('custom') === 'true') === expectedCustom));
-    if (bgEl) bgEl.click();
+  if (!options.skipBoundBackground) {
+    const bound = getEffectiveBoundBackground(targetFile);
+    if (bound?.bg) {
+      const candidates = Array.from(document.querySelectorAll('#bg_menu_content .bg_example, #bg_custom_content .bg_example'));
+      const bgEl = candidates.find(el => el.getAttribute('bgfile') === bound.bg && (bound.custom === undefined || (el.getAttribute('custom') === 'true') === bound.custom));
+      if (bgEl) bgEl.click();
+    }
   }
   renderBodyOnly(panel);
   return true;
@@ -798,7 +839,7 @@ function applyDeviceMatchedTheme(panel, force = false) {
   if (!force && state.manualExactFile === currentFile) return false;
   const target = resolveDeviceFile(currentFile);
   if (!target || target === currentFile) return false;
-  applyThemeByFile(target, panel, false, { skipConfirm: true });
+  applyThemeByFile(target, panel, false, { skipConfirm: true, skipModeMatch: true, skipBoundBackground: true });
   return true;
 }
 
@@ -889,7 +930,10 @@ function applySystemColorMode(panel, isDark) {
   if (!target) return false;
   state.selectedVariantByDesign[card.designId] = target.fileName;
   rememberGroupVariant(card, target);
-  applyThemeByFile(target.fileName, panel, false, { skipConfirm: true });
+  const prevBound = getEffectiveBoundBackground(currentFile);
+  const nextBound = getEffectiveBoundBackground(target.fileName);
+  const sameBound = prevBound?.bg && nextBound?.bg && prevBound.bg === nextBound.bg && prevBound.custom === nextBound.custom;
+  applyThemeByFile(target.fileName, panel, false, { skipConfirm: true, skipModeMatch: true, skipBoundBackground: Boolean(sameBound) });
   return true;
 }
 
@@ -3622,7 +3666,7 @@ async function rollRandomTheme(panel, selectedOnly = false) {
   rememberGroupVariant(pickedCard, pickedVariant);
   const variantText = formatRollVariantLabel(pickedVariant);
 
-  await applyThemeByFile(pickedVariant.fileName, panel, false, { skipConfirm: true });
+  await applyThemeByFile(pickedVariant.fileName, panel, false, { skipConfirm: true, skipModeMatch: true });
   triggerDiceSpinAnimation(panel);
   showToast(`随机抽中：${pickedCard.name}${variantText ? ` (${variantText})` : ''}`);
 }
@@ -4765,7 +4809,7 @@ function bindPanelEvents(panel) {
       }
       state.selectedVariantByDesign[cardObj.designId] = hit.fileName;
       rememberGroupVariant(cardObj, hit);
-      if (getLibrary().applyOnVariantSelect !== false) applyThemeByFile(hit.fileName, panel);
+      if (getLibrary().applyOnVariantSelect !== false) applyThemeByFile(hit.fileName, panel, false, { skipModeMatch: true });
       else renderBodyOnly(panel);
     } else if (action === 'view-preview' && cardObj) {
       e.stopPropagation();
